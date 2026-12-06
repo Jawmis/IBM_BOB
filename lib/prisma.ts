@@ -2,7 +2,7 @@ import { PrismaClient } from '@/app/generated/prisma/client'
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3'
 import path from 'path'
 
-const DB_PATH = path.resolve(process.cwd(), 'prisma/dev.db')
+const DB_PATH = process.env.DATABASE_PATH ?? path.resolve(process.cwd(), 'prisma/dev.db')
 
 function createPrismaClient() {
   // Prisma 7 adapter-better-sqlite3 takes { url } config, not a Database instance
