@@ -1,0 +1,480 @@
+// Proposed LedgerGuard v2 schema. Not applied to the running MVP.
+// Prisma 7: datasource URL remains in prisma7.config.ts.
+// Monetary fields are integer minor units (BigInt); API serializes them as strings.
+// Currency codes, interval exclusion, cross-workspace consistency, immutable
+// approvals, status transitions and monetary bounds require service validation
+// and reviewed SQL constraints during migration.
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+enum DocumentKind {
+  CONTRACT
+  INVOICE
+}
+
+enum ReviewStatus {
+  PENDING
+  NEEDS_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum JobKind {
+  EXTRACT
+  AUDIT
+  EXPORT_PACKET
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  RETRY_WAIT
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum JobStage {
+  UPLOADED
+  EXTRACTING
+  VALIDATING
+  NEEDS_REVIEW
+  AUDITING
+  COMPLETE
+}
+
+enum FindingStatus {
+  FLAGGED
+  UNDER_REVIEW
+  DISPUTE_SENT
+  RECOVERED
+  DISMISSED
+}
+
+enum RuleType {
+  RATE_CAP_EXCEEDED
+  UNAPPLIED_VOLUME_DISCOUNT
+  DUPLICATE_BILLING
+  UNAUTHORIZED_FEE
+  LINE_MATH_MISMATCH
+}
+
+enum Severity {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum RunStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+  STALE
+  BLOCKED
+}
+
+enum StorageBackend {
+  LOCAL
+  S3
+}
+
+model Workspace {
+  id          String   @id @default(cuid())
+  name        String
+  createdAt   DateTime @default(now())
+  vendors     Vendor[]
+  documents   Document[]
+  batches     IngestionBatch[]
+  jobs        Job[]
+  contracts   Contract[]
+  invoices    Invoice[]
+  scopes      AuditScope[]
+  findings    AuditFinding[]
+  recoveries  Recovery[]
+  logs        AuditLog[]
+}
+
+model Vendor {
+  id           String    @id @default(cuid())
+  workspaceId  String
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  name         String
+  contactEmail String?
+  archivedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  contracts    Contract[]
+  invoices     Invoice[]
+  documents    Document[]
+  scopes       AuditScope[]
+  recoveries   Recovery[]
+
+  @@index([workspaceId, name])
+}
+
+model IngestionBatch {
+  id           String    @id @default(cuid())
+  workspaceId  String
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  requestedBy  String
+  createdAt    DateTime  @default(now())
+  documents    Document[]
+  jobs         Job[]
+}
+
+model Document {
+  id            String         @id @default(cuid())
+  workspaceId   String
+  workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  vendorId      String
+  vendor        Vendor         @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  batchId       String?
+  batch         IngestionBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  kind          DocumentKind
+  sha256        String
+  originalName  String
+  mediaType     String
+  byteSize      BigInt
+  storage       StorageBackend @default(LOCAL)
+  storageKey    String
+  reviewStatus  ReviewStatus   @default(PENDING)
+  reviewVersion Int            @default(0)
+  createdAt     DateTime       @default(now())
+  archivedAt    DateTime?
+  extractions   Extraction[]
+  contracts     Contract[]
+  invoices      Invoice[]
+  jobs          Job[]
+  artifacts     EvidencePacket[]
+
+  @@unique([workspaceId, vendorId, kind, sha256])
+  @@unique([workspaceId, storageKey])
+  @@index([workspaceId, reviewStatus, createdAt])
+}
+
+// Extraction attempts are retained, including invalid output and human edits.
+// A confidence value is optional; confidenceBasis identifies its measurement.
+model Extraction {
+  id              String       @id @default(cuid())
+  documentId      String
+  document        Document     @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  revision        Int
+  provider        String
+  model           String?
+  promptVersion   String
+  schemaVersion   String
+  rawText         String?
+  rawOutput       String?
+  proposedData    Json?
+  approvedData    Json?
+  fieldEvidence   Json?
+  confidence      Float?
+  confidenceBasis String?
+  validationErrors Json?
+  reviewStatus    ReviewStatus @default(PENDING)
+  reviewedBy      String?
+  reviewedAt      DateTime?
+  reviewReason    String?
+  createdAt       DateTime     @default(now())
+  contracts       Contract[]
+  invoices        Invoice[]
+
+  @@unique([documentId, revision])
+}
+
+// A row is an immutable approved version, or an unapproved review draft.
+// agreementKey distinguishes unrelated agreements for the same vendor.
+model Contract {
+  id            String       @id @default(cuid())
+  workspaceId   String
+  workspace     Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  vendorId      String
+  vendor        Vendor       @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  documentId    String?
+  document      Document?    @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  extractionId  String?
+  extraction    Extraction?  @relation(fields: [extractionId], references: [id], onDelete: Restrict)
+  agreementKey  String
+  version       Int
+  title         String
+  currency      String
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  rules         Json
+  rulesHash     String
+  reviewStatus  ReviewStatus @default(NEEDS_REVIEW)
+  approvedBy    String?
+  approvedAt    DateTime?
+  supersededAt  DateTime?
+  createdAt     DateTime     @default(now())
+  invoices      Invoice[]
+  findings      AuditFinding[]
+
+  @@unique([workspaceId, vendorId, agreementKey, version])
+  @@index([workspaceId, vendorId, currency, effectiveFrom, effectiveTo])
+}
+
+model Invoice {
+  id            String       @id @default(cuid())
+  workspaceId   String
+  workspace     Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  vendorId      String
+  vendor        Vendor       @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  documentId    String?
+  document      Document?    @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  extractionId  String?
+  extraction    Extraction?  @relation(fields: [extractionId], references: [id], onDelete: Restrict)
+  // Stable per-document invoice index; invoiceNumber intentionally not unique.
+  sourceKey     String
+  invoiceNumber String
+  invoiceDate   DateTime
+  billingDate   DateTime
+  billingPeriod String
+  currency      String
+  subtotalMinor BigInt
+  totalMinor    BigInt
+  revision      Int          @default(1)
+  reviewStatus  ReviewStatus @default(NEEDS_REVIEW)
+  approvedBy    String?
+  approvedAt    DateTime?
+  contractId    String?
+  contract      Contract?    @relation(fields: [contractId], references: [id], onDelete: Restrict)
+  auditWarning  String?
+  archivedAt    DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  lineItems     InvoiceLineItem[]
+  findings      AuditFinding[]
+  recoveries    Recovery[]
+
+  @@unique([workspaceId, documentId, sourceKey])
+  @@index([workspaceId, vendorId, billingPeriod, currency])
+  @@index([workspaceId, reviewStatus])
+}
+
+model InvoiceLineItem {
+  id             String   @id @default(cuid())
+  invoiceId      String
+  invoice        Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  sourceKey      String
+  skuOrRole      String
+  description    String
+  // Decimal quantity encoded as a canonical string; use exact decimal math.
+  quantity       String
+  unitPriceMinor BigInt
+  lineTotalMinor BigInt
+  sourceLocation Json?
+  archivedAt     DateTime?
+  findings       AuditFinding[]
+
+  @@unique([invoiceId, sourceKey])
+}
+
+// Increment inputRevision in the transaction approving/changing audit inputs.
+model AuditScope {
+  id            String    @id @default(cuid())
+  workspaceId   String
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  vendorId      String
+  vendor        Vendor    @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  billingPeriod String
+  currency      String
+  inputRevision Int       @default(0)
+  updatedAt     DateTime  @updatedAt
+  runs          AuditRun[]
+
+  @@unique([workspaceId, vendorId, billingPeriod, currency])
+}
+
+model AuditRun {
+  id            String    @id @default(cuid())
+  scopeId       String
+  scope         AuditScope @relation(fields: [scopeId], references: [id], onDelete: Restrict)
+  inputRevision Int
+  engineVersion String
+  inputHash     String
+  inputSnapshot Json
+  status        RunStatus @default(RUNNING)
+  error         Json?
+  startedAt     DateTime  @default(now())
+  completedAt   DateTime?
+  observations  FindingObservation[]
+  lastSeen      AuditFinding[] @relation("LastSeenRun")
+  jobs          Job[]
+
+  @@unique([scopeId, inputRevision, engineVersion])
+}
+
+model AuditFinding {
+  id               String        @id @default(cuid())
+  workspaceId      String
+  workspace        Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  invoiceId        String
+  invoice          Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  lineItemId       String?
+  lineItem         InvoiceLineItem? @relation(fields: [lineItemId], references: [id], onDelete: Restrict)
+  contractId       String
+  contract         Contract      @relation(fields: [contractId], references: [id], onDelete: Restrict)
+  fingerprint      String
+  // Stable sub-rule identity: e.g. duplicate-number vs duplicate-content.
+  ruleKey          String
+  ruleType         RuleType
+  severity         Severity
+  currency         String
+  expectedMinor    BigInt?
+  billedMinor      BigInt?
+  overchargeMinor  BigInt
+  citedClauseSection String?
+  citedClauseQuote String?
+  explanation      String
+  evidenceHash     String
+  evidenceStale    Boolean       @default(false)
+  status           FindingStatus @default(FLAGGED)
+  resolvedAt       DateTime?
+  supersededAt     DateTime?
+  disputeDraft     String?
+  rowVersion       Int           @default(0)
+  firstSeenAt      DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  lastSeenRunId    String
+  lastSeenRun      AuditRun      @relation("LastSeenRun", fields: [lastSeenRunId], references: [id], onDelete: Restrict)
+  observations     FindingObservation[]
+  draftVersions    DisputeDraftVersion[]
+  recoveries       Recovery[]
+  packets          EvidencePacket[]
+
+  @@unique([workspaceId, fingerprint])
+  @@index([workspaceId, supersededAt, status, currency])
+  @@index([invoiceId, ruleType])
+}
+
+model FindingObservation {
+  id          String       @id @default(cuid())
+  runId       String
+  run         AuditRun     @relation(fields: [runId], references: [id], onDelete: Restrict)
+  findingId   String
+  finding     AuditFinding @relation(fields: [findingId], references: [id], onDelete: Restrict)
+  // Immutable amounts, clause references, math steps and source coordinates.
+  evidence    Json
+  evidenceHash String
+  createdAt   DateTime     @default(now())
+
+  @@unique([runId, findingId])
+}
+
+model DisputeDraftVersion {
+  id           String       @id @default(cuid())
+  findingId    String
+  finding      AuditFinding @relation(fields: [findingId], references: [id], onDelete: Restrict)
+  version      Int
+  content      String
+  evidenceHash String
+  authoredBy   String
+  createdAt    DateTime     @default(now())
+
+  @@unique([findingId, version])
+}
+
+// Immutable recovery ledger; reverse via a compensating row, never overwrite.
+model Recovery {
+  id             String       @id @default(cuid())
+  workspaceId    String
+  workspace      Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  vendorId       String
+  vendor         Vendor       @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  invoiceId      String
+  invoice        Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  findingId      String?
+  finding        AuditFinding? @relation(fields: [findingId], references: [id], onDelete: Restrict)
+  currency       String
+  amountMinor    BigInt
+  reference      String
+  recordedBy     String
+  recoveredAt    DateTime
+  reversesId     String?      @unique
+  reverses       Recovery?    @relation("RecoveryReversal", fields: [reversesId], references: [id], onDelete: Restrict)
+  reversal       Recovery?    @relation("RecoveryReversal")
+  createdAt      DateTime     @default(now())
+
+  @@unique([workspaceId, vendorId, reference])
+  @@index([workspaceId, currency, recoveredAt])
+}
+
+model Job {
+  id             String         @id @default(cuid())
+  workspaceId    String
+  workspace      Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  batchId        String?
+  batch          IngestionBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  documentId     String?
+  document       Document?      @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  runId          String?
+  run            AuditRun?      @relation(fields: [runId], references: [id], onDelete: Restrict)
+  kind           JobKind
+  status         JobStatus      @default(QUEUED)
+  stage          JobStage       @default(UPLOADED)
+  idempotencyKey String
+  payload        Json
+  result         Json?
+  progress       Int            @default(0)
+  error          Json?
+  attempt        Int            @default(0)
+  maxAttempts    Int            @default(3)
+  availableAt    DateTime       @default(now())
+  leaseOwner     String?
+  leaseToken     String?
+  leaseExpiresAt DateTime?
+  heartbeatAt    DateTime?
+  requestedBy    String
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  completedAt    DateTime?
+
+  @@unique([workspaceId, idempotencyKey])
+  @@index([status, availableAt])
+  @@index([status, leaseExpiresAt])
+  @@index([workspaceId, batchId, createdAt])
+}
+
+model EvidencePacket {
+  id           String       @id @default(cuid())
+  findingId    String
+  finding      AuditFinding @relation(fields: [findingId], references: [id], onDelete: Restrict)
+  documentId   String?
+  document     Document?    @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  evidenceHash String
+  draftVersion Int
+  format       String
+  storage      StorageBackend
+  storageKey   String
+  sha256       String
+  createdBy    String
+  createdAt    DateTime     @default(now())
+
+  @@unique([findingId, evidenceHash, draftVersion, format])
+}
+
+// Append-only application audit log; no secrets or full source text in changes.
+model AuditLog {
+  id           String    @id @default(cuid())
+  workspaceId  String
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  actorId      String
+  actorType    String
+  requestId    String
+  action       String
+  entityType   String
+  entityId     String
+  changes      Json
+  createdAt    DateTime  @default(now())
+
+  @@index([workspaceId, entityType, entityId, createdAt])
+  @@index([workspaceId, createdAt])
+  @@index([requestId])
+}

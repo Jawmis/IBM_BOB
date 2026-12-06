@@ -10,7 +10,131 @@ datasource db {
   provider = "sqlite"
 }
 
+model Document {
+  id String @id @default(cuid())
+  workspaceId String @default("local")
+  vendorId String
+  vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  kind String
+  sha256 String
+  originalName String
+  mediaType String
+  byteSize Int
+  storageBackend String @default("LOCAL")
+  storageKey String
+  rawText String?
+  proposedDataJson String?
+  approvedDataJson String?
+  provider String
+  confidence Float?
+  confidenceBasis String?
+  reviewStatus String @default("PENDING")
+  reviewVersion Int @default(0)
+  reviewedBy String?
+  reviewedAt DateTime?
+  currency String @default("USD")
+  effectiveFrom DateTime?
+  effectiveTo DateTime?
+  agreementKey String @default("primary")
+  createdAt DateTime @default(now())
+  contracts Contract[]
+  invoices Invoice[]
+  jobs Job[]
+  @@unique([workspaceId, vendorId, kind, sha256])
+}
+
+model Job {
+  id String @id @default(cuid())
+  workspaceId String @default("local")
+  documentId String?
+  document Document? @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  kind String
+  status String @default("QUEUED")
+  stage String @default("UPLOADED")
+  idempotencyKey String @unique
+  payloadJson String
+  resultJson String?
+  progress Int @default(0)
+  error String?
+  attempt Int @default(0)
+  maxAttempts Int @default(3)
+  availableAt DateTime @default(now())
+  leaseToken String?
+  leaseExpiresAt DateTime?
+  heartbeatAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  completedAt DateTime?
+  @@index([status, availableAt])
+}
+
+model AuditRun {
+  id String @id @default(cuid())
+  workspaceId String @default("local")
+  scopeKey String
+  inputHash String
+  engineVersion String @default("2")
+  status String @default("RUNNING")
+  snapshotJson String
+  createdAt DateTime @default(now())
+  completedAt DateTime?
+  observations FindingObservation[]
+  @@index([scopeKey, createdAt])
+}
+
+model FindingObservation {
+  id String @id @default(cuid())
+  findingId String
+  finding AuditFinding @relation(fields: [findingId], references: [id], onDelete: Restrict)
+  runId String
+  run AuditRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+  evidenceJson String
+  evidenceHash String
+  createdAt DateTime @default(now())
+  @@unique([findingId, runId])
+}
+
+model DisputeDraftVersion {
+  id String @id @default(cuid())
+  findingId String
+  finding AuditFinding @relation(fields: [findingId], references: [id], onDelete: Restrict)
+  content String
+  evidenceHash String
+  actorId String @default("local-user")
+  createdAt DateTime @default(now())
+}
+
+model Recovery {
+  id String @id @default(cuid())
+  workspaceId String @default("local")
+  findingId String
+  finding AuditFinding @relation(fields: [findingId], references: [id], onDelete: Restrict)
+  invoiceId String
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  amountCents Int
+  currency String
+  reference String
+  actorId String @default("local-user")
+  recoveredAt DateTime @default(now())
+  @@unique([workspaceId, reference])
+}
+
+model AuditLog {
+  id String @id @default(cuid())
+  workspaceId String @default("local")
+  actorId String
+  requestId String
+  action String
+  entityType String
+  entityId String
+  changesJson String
+  createdAt DateTime @default(now())
+  @@index([workspaceId, entityType, entityId, createdAt])
+}
+
 model Vendor {
+  workspaceId String @default("local")
+  documents Document[]
   id           String     @id @default(cuid())
   name         String
   contactEmail String?
@@ -19,6 +143,17 @@ model Vendor {
 }
 
 model Contract {
+  workspaceId String @default("local")
+  agreementKey String @default("primary")
+  version Int @default(1)
+  effectiveFrom DateTime @default(dbgenerated("'1970-01-01T00:00:00.000Z'"))
+  effectiveTo DateTime?
+  currency String @default("USD")
+  reviewStatus String @default("APPROVED")
+  approvedAt DateTime?
+  documentId String?
+  document Document? @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  @@index([vendorId, currency, effectiveFrom])
   id                 String         @id @default(cuid())
   vendorId           String
   vendor             Vendor         @relation(fields: [vendorId], references: [id])
@@ -32,6 +167,18 @@ model Contract {
 }
 
 model Invoice {
+  workspaceId String @default("local")
+  currency String @default("USD")
+  billingDate DateTime?
+  reviewStatus String @default("APPROVED")
+  revision Int @default(1)
+  auditWarning String?
+  documentId String?
+  sourceKey String?
+  document Document? @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  recoveries Recovery[]
+  @@unique([documentId, sourceKey])
+  @@index([vendorId, billingPeriod, currency])
   id            String            @id @default(cuid())
   vendorId      String
   vendor        Vendor            @relation(fields: [vendorId], references: [id])
@@ -59,6 +206,20 @@ model InvoiceLineItem {
 }
 
 model AuditFinding {
+  workspaceId String @default("local")
+  fingerprint String? @unique
+  ruleKey String @default("legacy")
+  evidenceHash String @default("")
+  evidenceStale Boolean @default(false)
+  status String @default("FLAGGED")
+  resolvedAt DateTime?
+  supersededAt DateTime?
+  rowVersion Int @default(0)
+  lastSeenRunId String?
+  observations FindingObservation[]
+  draftVersions DisputeDraftVersion[]
+  recoveries Recovery[]
+  @@index([workspaceId, supersededAt, status])
   id                 String           @id @default(cuid())
   invoiceId          String
   invoice            Invoice          @relation(fields: [invoiceId], references: [id])
