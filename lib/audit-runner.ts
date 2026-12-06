@@ -4,30 +4,30 @@
  * and persists all findings to the database.
  */
 
-import prisma from '@/lib/prisma'
-import { runAudit } from '@/lib/audit-engine/index'
-import type { AuditInvoice, AuditContract } from '@/lib/types'
+import prisma from "@/lib/prisma";
+import { runAudit } from "@/lib/audit-engine/index";
+import type { AuditInvoice, AuditContract } from "@/lib/types";
 
 /** Prisma Invoice+LineItems shape → AuditInvoice */
 function toAuditInvoice(inv: {
-  id: string
-  vendorId: string
-  invoiceNumber: string
-  invoiceDate: Date
-  billingPeriod: string
-  subtotalCents: number
-  totalCents: number
-  status: string
-  rawSource: string
+  id: string;
+  vendorId: string;
+  invoiceNumber: string;
+  invoiceDate: Date;
+  billingPeriod: string;
+  subtotalCents: number;
+  totalCents: number;
+  status: string;
+  rawSource: string;
   lineItems: {
-    id: string
-    invoiceId: string
-    skuOrRole: string
-    description: string
-    quantity: number
-    unitPriceCents: number
-    lineTotalCents: number
-  }[]
+    id: string;
+    invoiceId: string;
+    skuOrRole: string;
+    description: string;
+    quantity: number;
+    unitPriceCents: number;
+    lineTotalCents: number;
+  }[];
 }): AuditInvoice {
   return {
     id: inv.id,
@@ -48,18 +48,18 @@ function toAuditInvoice(inv: {
       unitPriceCents: li.unitPriceCents,
       lineTotalCents: li.lineTotalCents,
     })),
-  }
+  };
 }
 
 /** Prisma Contract shape → AuditContract */
 function toAuditContract(c: {
-  id: string
-  vendorId: string
-  title: string
-  effectiveDate: Date
-  expiryDate: Date | null
-  rawText: string
-  extractedRulesJson: string | null
+  id: string;
+  vendorId: string;
+  title: string;
+  effectiveDate: Date;
+  expiryDate: Date | null;
+  rawText: string;
+  extractedRulesJson: string | null;
 }): AuditContract {
   return {
     id: c.id,
@@ -69,49 +69,51 @@ function toAuditContract(c: {
     expiryDate: c.expiryDate,
     rawText: c.rawText,
     extractedRulesJson: c.extractedRulesJson,
-  }
+  };
 }
 
 /**
  * Run the audit engine for the given invoice IDs (or all PENDING if none given)
  * and persist findings. Returns the count of new findings created.
  */
-export async function runAndPersistAudit(invoiceIds?: string[]): Promise<number> {
+export async function runAndPersistAudit(
+  invoiceIds?: string[],
+  db: Pick<typeof prisma, "invoice" | "contract" | "auditFinding"> = prisma,
+): Promise<number> {
   // Load invoices (with line items)
-  const invoices = await prisma.invoice.findMany({
-    where: invoiceIds ? { id: { in: invoiceIds } } : { status: 'PENDING' },
+  const invoices = await db.invoice.findMany({
+    where: invoiceIds ? { id: { in: invoiceIds } } : { status: "PENDING" },
     include: { lineItems: true },
-  })
+  });
 
-  if (invoices.length === 0) return 0
+  if (invoices.length === 0) return 0;
 
-  let totalFindings = 0
+  let totalFindings = 0;
 
   for (const inv of invoices) {
     // Find the active contract for this vendor
-    const contract = await prisma.contract.findFirst({
+    const contract = await db.contract.findFirst({
       where: { vendorId: inv.vendorId },
-      orderBy: { createdAt: 'desc' },
-    })
-    if (!contract) continue
+      orderBy: { createdAt: "desc" },
+    });
+    if (!contract) continue;
 
     // All invoices for this vendor in the same billing period (for context checks)
-    const siblingsRaw = await prisma.invoice.findMany({
+    const siblingsRaw = await db.invoice.findMany({
       where: { vendorId: inv.vendorId, billingPeriod: inv.billingPeriod },
       include: { lineItems: true },
-    })
+    });
 
-    const auditInvoice = toAuditInvoice(inv)
-    const auditContract = toAuditContract(contract)
-    const siblings = siblingsRaw.map(toAuditInvoice)
+    const auditInvoice = toAuditInvoice(inv);
+    const auditContract = toAuditContract(contract);
+    const siblings = siblingsRaw.map(toAuditInvoice);
 
-    const findings = runAudit(auditInvoice, auditContract, siblings)
+    const findings = runAudit(auditInvoice, auditContract, siblings);
 
+    // A clean re-audit must remove previous findings too.
+    await db.auditFinding.deleteMany({ where: { invoiceId: inv.id } });
     if (findings.length > 0) {
-      // Delete old findings for this invoice before creating new ones
-      await prisma.auditFinding.deleteMany({ where: { invoiceId: inv.id } })
-
-      await prisma.auditFinding.createMany({
+      await db.auditFinding.createMany({
         data: findings.map((f) => ({
           invoiceId: f.invoiceId,
           lineItemId: f.lineItemId,
@@ -127,16 +129,16 @@ export async function runAndPersistAudit(invoiceIds?: string[]): Promise<number>
           disputeDraft: f.disputeDraft,
           resolved: f.resolved,
         })),
-      })
-      totalFindings += findings.length
+      });
+      totalFindings += findings.length;
     }
 
     // Mark invoice as audited
-    await prisma.invoice.update({
+    await db.invoice.update({
       where: { id: inv.id },
-      data: { status: findings.length > 0 ? 'AUDITED' : 'CLEAN' },
-    })
+      data: { status: findings.length > 0 ? "AUDITED" : "CLEAN" },
+    });
   }
 
-  return totalFindings
+  return totalFindings;
 }

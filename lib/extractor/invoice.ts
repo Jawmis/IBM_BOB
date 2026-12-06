@@ -51,17 +51,16 @@ export function parseInvoiceCSV(csvText: string): ParsedInvoice[] {
     const lineItems = invoiceRows.map((row) => ({
       skuOrRole: normalizeHeader(row, 'skuorrole') ?? '',
       description: normalizeHeader(row, 'description') ?? '',
-      quantity: parseFloat(normalizeHeader(row, 'quantity') ?? '0'),
-      unitPriceCents: parseInt(normalizeHeader(row, 'unitpricecents') ?? '0', 10),
-      lineTotalCents: parseInt(normalizeHeader(row, 'linetotalcents') ?? '0', 10),
+      quantity: Number(normalizeHeader(row, 'quantity') ?? NaN),
+      unitPriceCents: Number(normalizeHeader(row, 'unitpricecents') ?? NaN),
+      lineTotalCents: Number(normalizeHeader(row, 'linetotalcents') ?? NaN),
     }))
 
     const subtotalCents =
-      parseInt(normalizeHeader(first, 'subtotalcents') ?? '0', 10) ||
-      lineItems.reduce((s, li) => s + li.lineTotalCents, 0)
+      normalizeHeader(first, 'subtotalcents') ? Number(normalizeHeader(first, 'subtotalcents')) : lineItems.reduce((s, li) => s + li.lineTotalCents, 0)
 
     const totalCents =
-      parseInt(normalizeHeader(first, 'totalcents') ?? '0', 10) || subtotalCents
+      normalizeHeader(first, 'totalcents') ? Number(normalizeHeader(first, 'totalcents')) : subtotalCents
 
     const raw = ParsedInvoiceSchema.safeParse({
       invoiceNumber,

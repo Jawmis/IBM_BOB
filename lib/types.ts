@@ -109,18 +109,18 @@ export interface AuditFindingInput {
 export const ParsedLineItemSchema = z.object({
   skuOrRole: z.string(),
   description: z.string(),
-  quantity: z.number(),
-  unitPriceCents: z.number().int(),
-  lineTotalCents: z.number().int(),
+  quantity: z.number().finite().nonnegative(),
+  unitPriceCents: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  lineTotalCents: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 })
 export type ParsedLineItem = z.infer<typeof ParsedLineItemSchema>
 
 export const ParsedInvoiceSchema = z.object({
-  invoiceNumber: z.string(),
-  invoiceDate: z.string(), // ISO date string
-  billingPeriod: z.string(), // "YYYY-MM"
-  subtotalCents: z.number().int(),
-  totalCents: z.number().int(),
-  lineItems: z.array(ParsedLineItemSchema),
+  invoiceNumber: z.string().trim().min(1).max(200),
+  invoiceDate: z.iso.date(),
+  billingPeriod: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  subtotalCents: z.number().int().nonnegative().max(2147483647),
+  totalCents: z.number().int().nonnegative().max(2147483647),
+  lineItems: z.array(ParsedLineItemSchema).min(1).max(10000),
 })
 export type ParsedInvoice = z.infer<typeof ParsedInvoiceSchema>
