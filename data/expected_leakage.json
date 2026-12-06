@@ -1,0 +1,66 @@
+{
+  "totalOverchargeCents": 1368750,
+  "totalOverchargeDollars": "13687.50",
+  "findings": [
+    {
+      "invoiceNumber": "AC-ERR-001",
+      "ruleType": "RATE_CAP_EXCEEDED",
+      "overchargeCents": 20000,
+      "description": "T3.Small billed at $22/hr, cap is $18/hr (qty 50)"
+    },
+    {
+      "invoiceNumber": "TS-ERR-001",
+      "ruleType": "RATE_CAP_EXCEEDED",
+      "overchargeCents": 200000,
+      "description": "Senior Engineer billed at $200/hr, cap is $175/hr (qty 80)"
+    },
+    {
+      "invoiceNumber": "AC-ERR-002",
+      "ruleType": "UNAPPLIED_VOLUME_DISCOUNT",
+      "overchargeCents": 260000,
+      "description": "AcmeCloud $26k spend qualifies for 10% discount (§4.2), not applied"
+    },
+    {
+      "invoiceNumber": "TS-ERR-002",
+      "ruleType": "UNAPPLIED_VOLUME_DISCOUNT",
+      "overchargeCents": 260000,
+      "description": "TechStaff $52k spend qualifies for 5% discount (§6.1), not applied"
+    },
+    {
+      "invoiceNumber": "FC-ERR-DUP-001",
+      "ruleType": "DUPLICATE_BILLING",
+      "overchargeCents": 90000,
+      "description": "FreightCo duplicate invoice number FC-ERR-DUP-001"
+    },
+    {
+      "invoiceNumber": "TS-ERR-003",
+      "ruleType": "DUPLICATE_BILLING",
+      "overchargeCents": 400000,
+      "description": "TechStaff duplicate line items (Junior Engineer, 40hrs @ $100/hr)"
+    },
+    {
+      "invoiceNumber": "AC-ERR-003",
+      "ruleType": "UNAUTHORIZED_FEE",
+      "overchargeCents": 15000,
+      "description": "AcmeCloud \"Admin Processing Fee\" not in approved fee schedule"
+    },
+    {
+      "invoiceNumber": "FC-ERR-002",
+      "ruleType": "UNAUTHORIZED_FEE",
+      "overchargeCents": 8750,
+      "description": "FreightCo \"Express Handling Surcharge\" not in approved fee schedule"
+    },
+    {
+      "invoiceNumber": "TS-ERR-004",
+      "ruleType": "LINE_MATH_MISMATCH",
+      "overchargeCents": 70000,
+      "description": "TechStaff line item: 20h × $175 = $3,500 but billed $4,200"
+    },
+    {
+      "invoiceNumber": "AC-ERR-004",
+      "ruleType": "LINE_MATH_MISMATCH",
+      "overchargeCents": 45000,
+      "description": "AcmeCloud invoice subtotal $2,650 but lines sum to $2,200"
+    }
+  ]
+}

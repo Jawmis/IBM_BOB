@@ -1,0 +1,80 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model Vendor {
+  id           String     @id @default(cuid())
+  name         String
+  contactEmail String?
+  contracts    Contract[]
+  invoices     Invoice[]
+}
+
+model Contract {
+  id                 String         @id @default(cuid())
+  vendorId           String
+  vendor             Vendor         @relation(fields: [vendorId], references: [id])
+  title              String
+  effectiveDate      DateTime
+  expiryDate         DateTime?
+  rawText            String
+  extractedRulesJson String?
+  createdAt          DateTime       @default(now())
+  findings           AuditFinding[]
+}
+
+model Invoice {
+  id            String            @id @default(cuid())
+  vendorId      String
+  vendor        Vendor            @relation(fields: [vendorId], references: [id])
+  invoiceNumber String
+  invoiceDate   DateTime
+  billingPeriod String
+  subtotalCents Int
+  totalCents    Int
+  status        String            @default("PENDING")
+  rawSource     String
+  lineItems     InvoiceLineItem[]
+  findings      AuditFinding[]
+}
+
+model InvoiceLineItem {
+  id             String         @id @default(cuid())
+  invoiceId      String
+  invoice        Invoice        @relation(fields: [invoiceId], references: [id])
+  skuOrRole      String
+  description    String
+  quantity       Float
+  unitPriceCents Int
+  lineTotalCents Int
+  findings       AuditFinding[]
+}
+
+model AuditFinding {
+  id                 String           @id @default(cuid())
+  invoiceId          String
+  invoice            Invoice          @relation(fields: [invoiceId], references: [id])
+  lineItemId         String?
+  lineItem           InvoiceLineItem? @relation(fields: [lineItemId], references: [id])
+  contractId         String
+  contract           Contract         @relation(fields: [contractId], references: [id])
+  ruleType           String
+  severity           String
+  expectedCents      Int?
+  billedCents        Int?
+  overchargeCents    Int
+  citedClauseSection String?
+  citedClauseQuote   String?
+  explanation        String
+  disputeDraft       String?
+  resolved           Boolean          @default(false)
+  createdAt          DateTime         @default(now())
+}
