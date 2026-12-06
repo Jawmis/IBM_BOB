@@ -56,9 +56,10 @@ async function callOpenAI(prompt: string): Promise<string> {
 // ---------------------------------------------------------------------------
 
 async function callGemini(prompt: string): Promise<string> {
-  // Dynamic import so the package is not required at build time
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { GoogleGenerativeAI } = await import('@google/generative-ai' as any)
+  // Keep the optional provider out of the build graph; mock/OpenAI deployments
+  // do not need the Gemini package installed.
+  const loadOptionalModule = new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<any>
+  const { GoogleGenerativeAI } = await loadOptionalModule('@google/generative-ai')
   const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!)
   const model = genAI.getGenerativeModel({
     model: 'gemini-1.5-flash',

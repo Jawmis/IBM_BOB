@@ -1,69 +1,144 @@
-import Image from "next/image";
+'use client'
+
+import { useCallback, useEffect, useMemo, useState } from 'react'
+
+type Vendor = { id: string; name: string; contactEmail?: string | null }
+type Finding = {
+  id: string; ruleType: string; severity: string; expectedCents: number | null; billedCents: number | null
+  overchargeCents: number; citedClauseSection: string | null; citedClauseQuote: string | null
+  explanation: string; disputeDraft: string | null; resolved: boolean
+  invoice: { invoiceNumber: string; billingPeriod: string; vendor: Vendor }
+  lineItem?: { description: string; skuOrRole: string; quantity: number; unitPriceCents: number; lineTotalCents: number } | null
+}
+type Dashboard = { kpis: { totalSpendCents: number; totalLeakageCents: number; leakageRatePercent: number; flaggedInvoiceCount: number }; findings: Finding[] }
+
+const money = (cents: number | null | undefined) => cents == null ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100)
+const ruleName = (key: string) => key.toLowerCase().replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 
 export default function Home() {
-  return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+  const [dashboard, setDashboard] = useState<Dashboard | null>(null)
+  const [vendors, setVendors] = useState<Vendor[]>([])
+  const [selected, setSelected] = useState<Finding | null>(null)
+  const [vendorFilter, setVendorFilter] = useState('all')
+  const [ruleFilter, setRuleFilter] = useState('all')
+  const [busy, setBusy] = useState('')
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  const [vendorId, setVendorId] = useState('')
+  const [newVendor, setNewVendor] = useState('')
+  const [draft, setDraft] = useState('')
+
+  const refresh = useCallback(async () => {
+    const [d, v] = await Promise.all([fetch('/api/dashboard'), fetch('/api/vendors')])
+    const dj = await d.json(); const vj = await v.json()
+    if (!d.ok) throw new Error(dj.error ?? 'Could not load dashboard')
+    setDashboard(dj.data)
+    setVendors(vj.data ?? [])
+  }, [])
+
+  useEffect(() => { refresh().catch((e) => setError(e.message)) }, [refresh])
+
+  const visibleFindings = useMemo(() => (dashboard?.findings ?? []).filter((f) =>
+    (vendorFilter === 'all' || f.invoice.vendor.id === vendorFilter) && (ruleFilter === 'all' || f.ruleType === ruleFilter)), [dashboard, vendorFilter, ruleFilter])
+
+  async function runAction(label: string, action: () => Promise<void>) {
+    setBusy(label); setError(''); setNotice('')
+    try { await action() } catch (e) { setError(e instanceof Error ? e.message : 'Something went wrong') }
+    finally { setBusy('') }
+  }
+
+  async function loadDemo() {
+    await runAction('demo', async () => {
+      const response = await fetch('/api/demo/seed', { method: 'POST' }); const json = await response.json()
+      if (!response.ok) throw new Error(json.error ?? 'Demo load failed')
+      await refresh(); setSelected(null)
+      setNotice(`Loaded ${json.data.invoicesLoaded} invoices and found ${json.data.findingsCreated} billing issues.`)
+    })
+  }
+
+  async function createVendor() {
+    await runAction('vendor', async () => {
+      const response = await fetch('/api/vendors', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: newVendor }) })
+      const json = await response.json(); if (!response.ok) throw new Error(json.error ?? 'Could not create vendor')
+      setNewVendor(''); await refresh(); setVendorId(json.data.id); setNotice('Vendor added.')
+    })
+  }
+
+  async function upload(fileList: FileList | null, kind: 'contract' | 'invoice') {
+    if (!fileList?.length) return
+    await runAction(kind, async () => {
+      if (!vendorId) throw new Error('Select a vendor before uploading.')
+      const form = new FormData(); form.set('vendorId', vendorId)
+      Array.from(fileList).forEach((f) => form.append('file', f))
+      const response = await fetch(kind === 'contract' ? '/api/contracts' : '/api/invoices', { method: 'POST', body: form })
+      const json = await response.json(); if (!response.ok) throw new Error(json.error ?? 'Upload failed')
+      await refresh(); setNotice(kind === 'invoice' ? `Uploaded ${json.data.created} invoice(s); ${json.data.findingsCreated} finding(s) created.` : 'Contract uploaded and billing rules extracted.')
+    })
+  }
+
+  async function generateDraft(finding: Finding) {
+    await runAction('draft', async () => {
+      const response = await fetch(`/api/findings/${finding.id}/dispute`, { method: 'POST' }); const json = await response.json()
+      if (!response.ok) throw new Error(json.error ?? 'Draft generation failed')
+      setDraft(json.data.disputeDraft); await refresh()
+    })
+  }
+
+  async function toggleResolved(finding: Finding) {
+    await runAction('resolve', async () => {
+      const response = await fetch(`/api/findings/${finding.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resolved: !finding.resolved }) })
+      const json = await response.json(); if (!response.ok) throw new Error(json.error ?? 'Could not update finding')
+      await refresh(); setSelected(current => current ? { ...current, resolved: json.data.resolved } : current)
+      setNotice(json.data.resolved ? 'Finding marked resolved.' : 'Finding reopened.')
+    })
+  }
+
+  const k = dashboard?.kpis
+  return <main className="min-h-screen bg-[#f5f7fb] text-slate-900">
+    <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
+      <div className="mx-auto flex max-w-[1440px] items-center justify-between px-6 py-4">
+        <a className="flex items-center gap-3" href="#top"><span className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-600 text-lg font-black text-white">L</span><span><b className="block text-lg tracking-tight">LedgerGuard</b><small className="text-slate-500">Contract intelligence</small></span></a>
+        <nav className="hidden items-center gap-7 text-sm font-medium text-slate-600 md:flex"><a href="#overview" className="hover:text-indigo-700">Overview</a><a href="#findings" className="hover:text-indigo-700">Findings</a><a href="#uploads" className="hover:text-indigo-700">Documents</a></nav>
+        <button onClick={loadDemo} disabled={!!busy} className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60">{busy === 'demo' ? 'Loading demo…' : 'Load demo data'}</button>
+      </div>
+    </header>
+
+    <div id="top" className="mx-auto max-w-[1440px] px-6 py-8">
+      <section id="overview" className="mb-8 flex flex-wrap items-end justify-between gap-4"><div><p className="mb-2 text-xs font-bold uppercase tracking-[.18em] text-indigo-600">Spend assurance / overview</p><h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Find the money hiding in your invoices.</h1><p className="mt-2 text-slate-500">Contract terms checked against every billed line, with evidence ready to act on.</p></div><span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">● Audit engine ready</span></section>
+
+      {error && <div role="alert" className="mb-5 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}<button onClick={() => setError('')} aria-label="Dismiss error">×</button></div>}
+      {notice && <div role="status" className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
+
+      <section className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          ['Total spend audited', money(k?.totalSpendCents), 'Across all processed invoices', '◫'],
+          ['Leakage identified', money(k?.totalLeakageCents), 'Potential recoverable spend', '↗'],
+          ['Leakage rate', k ? `${k.leakageRatePercent}%` : '—', 'Of total audited spend', '%'],
+          ['Invoices flagged', k?.flaggedInvoiceCount ?? '—', 'Invoices with findings', '⚑'],
+        ].map(([label, value, sub, icon], i) => <article key={label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center justify-between"><p className="text-sm font-medium text-slate-500">{label}</p><span className={`grid h-9 w-9 place-items-center rounded-xl ${i === 1 ? 'bg-rose-50 text-rose-600' : 'bg-indigo-50 text-indigo-600'}`}>{icon}</span></div><p className="mt-3 text-3xl font-bold tracking-tight">{value}</p><p className="mt-1 text-xs text-slate-500">{sub}</p></article>)}
+      </section>
+
+      <section id="findings" className="mb-8 grid gap-6 xl:grid-cols-[minmax(0,1fr)_390px]">
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4"><div><h2 className="font-bold">Audit findings</h2><p className="mt-1 text-xs text-slate-500">Prioritized by potential recovery amount</p></div><div className="flex gap-2"><select aria-label="Filter by vendor" value={vendorFilter} onChange={(e) => setVendorFilter(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"><option value="all">All vendors</option>{vendors.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}</select><select aria-label="Filter by rule" value={ruleFilter} onChange={(e) => setRuleFilter(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"><option value="all">All rules</option>{Array.from(new Set((dashboard?.findings ?? []).map(f => f.ruleType))).map(r => <option key={r} value={r}>{ruleName(r)}</option>)}</select></div></div>
+          {!dashboard ? <div className="p-12 text-center text-sm text-slate-500">Loading audit results…</div> : visibleFindings.length === 0 ? <div className="p-12 text-center"><p className="font-semibold">No findings to show</p><p className="mt-1 text-sm text-slate-500">Load the demo dataset or upload invoices to run an audit.</p><button onClick={loadDemo} className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">Load demo data</button></div> : <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr>{['Vendor / invoice', 'Finding', 'Billed', 'Expected', 'Potential recovery'].map(h => <th key={h} className="whitespace-nowrap px-5 py-3 font-semibold">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{visibleFindings.map(f => <tr key={f.id} onClick={() => { setSelected(f); setDraft(f.disputeDraft ?? '') }} className={`cursor-pointer transition hover:bg-indigo-50/50 ${selected?.id === f.id ? 'bg-indigo-50' : ''}`}><td className="whitespace-nowrap px-5 py-4"><b className="block">{f.invoice.vendor.name}</b><span className="text-xs text-slate-500">{f.invoice.invoiceNumber} · {f.invoice.billingPeriod}</span></td><td className="whitespace-nowrap px-5 py-4"><span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">{ruleName(f.ruleType)}</span></td><td className="px-5 py-4">{money(f.billedCents)}</td><td className="px-5 py-4">{money(f.expectedCents)}</td><td className="whitespace-nowrap px-5 py-4 font-bold text-rose-600">{money(f.overchargeCents)}</td></tr>)}</tbody></table></div>}
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+
+        <aside className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          {selected ? <><div className="flex items-start justify-between"><div><p className="text-xs font-bold uppercase tracking-widest text-indigo-600">Finding details</p><h2 className="mt-2 text-xl font-bold">{ruleName(selected.ruleType)}</h2><p className="mt-1 text-sm text-slate-500">{selected.invoice.vendor.name} · {selected.invoice.invoiceNumber}</p></div><button onClick={() => { setSelected(null); setDraft('') }} className="text-xl text-slate-400" aria-label="Close finding">×</button></div>
+            <div className="mt-5 rounded-xl bg-rose-50 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-rose-700">Potential recovery</p><p className="mt-1 text-2xl font-bold text-rose-700">{money(selected.overchargeCents)}</p></div>
+            <p className="mt-4 text-sm leading-6 text-slate-600">{selected.explanation}</p>
+            <button onClick={() => toggleResolved(selected)} disabled={!!busy} className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-60">{selected.resolved ? 'Reopen finding' : 'Mark resolved'}</button>
+            {selected.lineItem && <div className="mt-5 border-t border-slate-100 pt-4"><h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">Invoice line</h3><p className="mt-2 font-semibold">{selected.lineItem.description}</p><p className="mt-1 text-sm text-slate-500">{selected.lineItem.skuOrRole} · {selected.lineItem.quantity} × {money(selected.lineItem.unitPriceCents)} = {money(selected.lineItem.lineTotalCents)}</p></div>}
+            <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4"><h3 className="text-xs font-bold uppercase tracking-wide text-amber-900">Contract evidence</h3><p className="mt-2 text-sm font-semibold text-amber-950">{selected.citedClauseSection ?? 'No clause reference'}</p><p className="mt-2 text-sm leading-6 text-amber-900">{selected.citedClauseQuote ?? 'Review the explanation and contract terms for supporting evidence.'}</p></div>
+            <button onClick={() => generateDraft(selected)} disabled={!!busy} className="mt-5 w-full rounded-lg bg-indigo-600 px-4 py-3 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">{busy === 'draft' ? 'Preparing draft…' : 'Generate dispute email'}</button>
+            {draft && <div className="mt-4"><label className="text-xs font-bold uppercase tracking-wide text-slate-500" htmlFor="draft">Dispute draft</label><textarea id="draft" value={draft} onChange={(e) => setDraft(e.target.value)} className="mt-2 min-h-48 w-full rounded-lg border border-slate-200 p-3 text-xs leading-5"/><div className="mt-2 flex gap-2"><button onClick={() => navigator.clipboard.writeText(draft).then(() => setNotice('Draft copied to clipboard.')).catch(() => setError('Clipboard access is unavailable.'))} className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold">Copy draft</button><button onClick={() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([draft], { type: 'text/plain' })); a.download = `dispute-${selected.invoice.invoiceNumber}.txt`; a.click(); URL.revokeObjectURL(a.href) }} className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold">Download .txt</button></div></div>}
+          </> : <div className="flex h-full min-h-64 flex-col items-center justify-center text-center"><span className="grid h-12 w-12 place-items-center rounded-2xl bg-indigo-50 text-xl text-indigo-600">⌕</span><h2 className="mt-4 font-bold">Audit inspector</h2><p className="mt-2 max-w-xs text-sm leading-6 text-slate-500">Select a finding to review the invoice evidence, contract clause, and draft a dispute.</p></div>}
+        </aside>
+      </section>
+
+      <section id="uploads" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4"><p className="text-xs font-bold uppercase tracking-widest text-indigo-600">Bring your own data</p><h2 className="mt-1 text-xl font-bold">Documents & vendors</h2><p className="mt-1 text-sm text-slate-500">Upload a contract first, then invoices for the same vendor.</p></div><div className="grid gap-4 lg:grid-cols-[1fr_1fr_1fr]"><div className="flex gap-2"><input value={newVendor} onChange={e => setNewVendor(e.target.value)} placeholder="New vendor name" className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm"/><button disabled={!newVendor.trim() || !!busy} onClick={createVendor} className="rounded-lg border border-slate-200 px-3 text-sm font-semibold">Add</button></div><select aria-label="Select upload vendor" value={vendorId} onChange={e => setVendorId(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm"><option value="">Select vendor…</option>{vendors.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}</select><div className="flex flex-wrap gap-2"><label className="cursor-pointer rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold hover:bg-slate-50">{busy === 'contract' ? 'Uploading…' : 'Upload contract'}<input className="hidden" type="file" accept=".pdf,.txt,text/plain,application/pdf" disabled={!!busy} onChange={e => { upload(e.target.files, 'contract'); e.currentTarget.value = '' }}/></label><label className="cursor-pointer rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700">{busy === 'invoice' ? 'Auditing…' : 'Upload invoices'}<input className="hidden" type="file" accept=".pdf,.csv,application/pdf,text/csv" multiple disabled={!!busy} onChange={e => { upload(e.target.files, 'invoice'); e.currentTarget.value = '' }}/></label></div></div></section>
+      <footer className="py-8 text-center text-xs text-slate-400">LedgerGuard · Deterministic contract-to-invoice auditing</footer>
     </div>
-  );
+  </main>
 }
