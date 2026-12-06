@@ -43,3 +43,5 @@ node scripts/smoke.mjs http://127.0.0.1:3000
 See [AGENTS.md](./AGENTS.md) for repository conventions and additional commands.
 
 If local SQLite reports a Node ABI mismatch, switch to Node 22 and reinstall dependencies under that runtime, or use Docker. Production builds use Webpack to avoid the Turbopack worker port failure in restricted environments.
+
+Dependency audit currently reports three high-severity entries along the Prisma CLI → @prisma/config → effect chain (GHSA-7589-6fvf-x4pw). These build-tool packages are excluded from the standalone runtime container; the audit still includes them through Prisma's peer dependency graph. No forced Prisma downgrade was applied. Recheck this advisory before using the project beyond the local MVP.
