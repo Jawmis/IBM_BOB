@@ -1,0 +1,2 @@
+invoiceNumber,invoiceDate,billingPeriod,subtotalCents,totalCents,skuOrRole,description,quantity,unitPriceCents,lineTotalCents
+SAMPLE-001,2024-11-30,2024-11,2000,2000,t3.small,T3.Small compute instance,1,2000,2000

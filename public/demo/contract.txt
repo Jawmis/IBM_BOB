@@ -1,0 +1,3 @@
+AcmeCloud demonstration agreement
+Section 3.1: T3.Small (t3.small) instances are capped at $18.00 per instance-hour.
+This sample is intended for the included mock extraction mode.

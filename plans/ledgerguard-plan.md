@@ -369,7 +369,7 @@ All routes use `zod` to validate request bodies. All return `{ data, error }` sh
 
 ## Phase 4 — Dashboard & Demo Polish
 
-**Status:** `[ ] pending`
+**Status:** `[x] implemented — production build and container API smoke checks pass; visual browser QA unavailable in this environment`
 
 ### Intent
 Build the full client UI: KPI bar, upload drawer, findings table with vendor/type filters, the side-by-side audit inspector with clause citations, and the dispute email panel. Wire the "Load Demo Dataset" button to `POST /api/demo`.
