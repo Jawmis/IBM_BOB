@@ -137,7 +137,7 @@ describe('checkVolumeDiscount', () => {
   })
 
   it('returns a finding when spend is EXACTLY at the first threshold', () => {
-    const inv = makeInvoice({ totalCents: 1_000_000 })
+    const inv = makeInvoice({ subtotalCents: 1_000_000, totalCents: 1_000_000 })
     const finding = checkVolumeDiscount(inv, 1_000_000, VOLUME_DISCOUNTS, CONTRACT_ID)
     expect(finding).not.toBeNull()
     expect(finding!.ruleType).toBe('UNAPPLIED_VOLUME_DISCOUNT')
@@ -148,7 +148,7 @@ describe('checkVolumeDiscount', () => {
 
   it('applies the HIGHEST qualifying discount tier', () => {
     // spend > 2,500,000 → 10% discount (not 5%)
-    const inv = makeInvoice({ totalCents: 2_600_000 })
+    const inv = makeInvoice({ subtotalCents: 2_600_000, totalCents: 2_600_000 })
     const finding = checkVolumeDiscount(inv, 2_600_000, VOLUME_DISCOUNTS, CONTRACT_ID)
     expect(finding!.citedClauseSection).toBe('§4.2') // 10% tier
     // expected = round(2,600,000 * 0.90) = 2,340,000
@@ -158,19 +158,10 @@ describe('checkVolumeDiscount', () => {
 
   it('returns null when discount has already been applied (invoice total at expected amount)', () => {
     // spend = 1,100,000, 5% discount already applied → total = 1,045,000
-    const inv = makeInvoice({ totalCents: 1_045_000 })
-    // round(1,045,000 * 0.95) = 992,750 — but invoice total IS 1,045,000, which is already discounted
-    // We need to check: totalCents (1,045,000) > expectedCents? 
-    // expectedCents = round(1,045,000 * 0.95) = 992,750 — still less. 
-    // This edge case: invoice was partially billed but already reduced. 
-    // The function checks invoice.totalCents vs expected from THAT invoice's total — so if the 
-    // vendor passed through the discount in the invoice total, there would be no finding.
-    // Here: monthly spend = 1,100,000. Invoice total = 1,045,000.
-    // Expected = round(1,045,000 * 0.95) = 992,750
-    // 1,045,000 > 992,750 → finding IS emitted for this invoice's portion
-    // This is correct behavior — the discount should apply to each invoice in the period.
+    const inv = makeInvoice({ subtotalCents: 1_100_000, totalCents: 1_045_000 })
+    // The discount applies to the pre-discount subtotal, not again to the net total.
     const finding = checkVolumeDiscount(inv, 1_100_000, VOLUME_DISCOUNTS, CONTRACT_ID)
-    expect(finding).not.toBeNull() // correctly flags the invoice
+    expect(finding).toBeNull() // An already-applied discount must not be charged twice.
   })
 
   it('returns null when no discounts defined', () => {
@@ -309,11 +300,11 @@ describe('checkLineMath', () => {
   })
 
   it('returns a finding for underbilling (billed less than expected)', () => {
-    // Also a mismatch — overchargeCents = |billed - expected|
+    // Underbilling is a mismatch, but creates no recoverable overcharge.
     const item = makeLineItem({ quantity: 10, unitPriceCents: 1800, lineTotalCents: 10_000 }) // should be 18,000
     const inv = makeInvoice({ lineItems: [item] })
     const findings = checkLineMath(item, inv, CONTRACT_ID)
-    expect(findings[0].overchargeCents).toBe(8_000)
+    expect(findings[0].overchargeCents).toBe(0)
   })
 })
 

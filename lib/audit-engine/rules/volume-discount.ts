@@ -31,7 +31,7 @@ export function checkVolumeDiscount(
   )
 
   const expectedCents = Math.round(
-    invoice.totalCents * (1 - bestTier.discountPercent / 100)
+    invoice.subtotalCents * (1 - bestTier.discountPercent / 100)
   )
 
   if (invoice.totalCents <= expectedCents) return null

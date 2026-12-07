@@ -57,7 +57,7 @@ export function runAudit(
 
   // 2. Volume discount check
   const vendorMonthlySpendCents = allVendorInvoicesInPeriod.reduce(
-    (sum, inv) => sum + inv.totalCents,
+    (sum, inv) => sum + inv.subtotalCents,
     0
   )
   const volumeFinding = checkVolumeDiscount(

@@ -6,7 +6,7 @@ import { z } from 'zod'
 
 export const RateCardSchema = z.object({
   roleOrSku: z.string(),
-  maxUnitPriceCents: z.number().int(),
+  maxUnitPriceCents: z.number().int().nonnegative().max(2147483647),
   unit: z.string(),
   clauseSection: z.string(),
   clauseQuote: z.string(),
@@ -15,7 +15,7 @@ export type RateCard = z.infer<typeof RateCardSchema>
 
 export const VolumeDiscountSchema = z.object({
   minMonthlySpendCents: z.number().int(),
-  discountPercent: z.number(),
+  discountPercent: z.number().min(0).max(100),
   clauseSection: z.string(),
   clauseQuote: z.string(),
 })
@@ -110,9 +110,9 @@ export const ParsedLineItemSchema = z.object({
   skuOrRole: z.string(),
   description: z.string(),
   quantity: z.number().finite().nonnegative(),
-  unitPriceCents: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  lineTotalCents: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-})
+  unitPriceCents: z.number().int().nonnegative().max(2147483647),
+  lineTotalCents: z.number().int().nonnegative().max(2147483647),
+}).refine(li => li.quantity * li.unitPriceCents <= 2147483647, 'Extended line amount exceeds the supported limit')
 export type ParsedLineItem = z.infer<typeof ParsedLineItemSchema>
 
 export const ParsedInvoiceSchema = z.object({

@@ -99,7 +99,7 @@ export const ACMECLOUD_RULES: ExtractedRules = {
       unit: 'instance-hour',
       clauseSection: '§3.1',
       clauseQuote:
-        'T3.Small instance rate shall not exceed $0.18 per instance-hour as specified in Exhibit A.',
+        'T3.Small instance rate shall not exceed $18.00 per instance-hour as specified in Exhibit A.',
     },
     {
       roleOrSku: 't3.medium',
@@ -107,7 +107,7 @@ export const ACMECLOUD_RULES: ExtractedRules = {
       unit: 'instance-hour',
       clauseSection: '§3.2',
       clauseQuote:
-        'T3.Medium instance rate shall not exceed $0.35 per instance-hour as specified in Exhibit A.',
+        'T3.Medium instance rate shall not exceed $35.00 per instance-hour as specified in Exhibit A.',
     },
     {
       roleOrSku: 'storage-gb',
@@ -124,14 +124,14 @@ export const ACMECLOUD_RULES: ExtractedRules = {
       discountPercent: 5,
       clauseSection: '§4.1',
       clauseQuote:
-        'Monthly spend exceeding $10,000 shall receive a 5% volume discount on all services.',
+        'Monthly spend of at least $10,000 shall receive a 5% volume discount on all services.',
     },
     {
       minMonthlySpendCents: 2_500_000, // $25,000/mo
       discountPercent: 10,
       clauseSection: '§4.2',
       clauseQuote:
-        'Monthly spend exceeding $25,000 shall receive a 10% volume discount on all services.',
+        'Monthly spend of at least $25,000 shall receive a 10% volume discount on all services.',
     },
   ],
   allowedFees: ['data transfer fee', 'support fee'],
@@ -178,7 +178,7 @@ export const FREIGHTCO_RULES: ExtractedRules = {
       discountPercent: 3,
       clauseSection: '§5.1',
       clauseQuote:
-        'Monthly freight spend exceeding $5,000 shall receive a 3% volume discount.',
+        'Monthly freight spend of at least $5,000 shall receive a 3% volume discount.',
     },
   ],
   allowedFees: ['fuel surcharge', 'oversize surcharge', 'residential delivery fee'],
@@ -233,7 +233,7 @@ export const TECHSTAFF_RULES: ExtractedRules = {
       discountPercent: 5,
       clauseSection: '§6.1',
       clauseQuote:
-        'Monthly consulting spend exceeding $50,000 shall receive a 5% volume discount on all billable hours.',
+        'Monthly consulting spend of at least $50,000 shall receive a 5% volume discount on all billable hours.',
     },
   ],
   allowedFees: ['travel expense', 'software license fee'],

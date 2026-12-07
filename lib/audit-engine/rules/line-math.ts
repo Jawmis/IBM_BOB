@@ -18,7 +18,7 @@ export function checkLineMath(
   // Check a: individual line item math
   const expectedLineTotal = Math.round(lineItem.quantity * lineItem.unitPriceCents)
   if (expectedLineTotal !== lineItem.lineTotalCents) {
-    const overchargeCents = Math.abs(lineItem.lineTotalCents - expectedLineTotal)
+    const overchargeCents = Math.max(0, lineItem.lineTotalCents - expectedLineTotal)
     findings.push({
       invoiceId: invoice.id,
       lineItemId: lineItem.id,
@@ -55,7 +55,7 @@ export function checkInvoiceSubtotalMath(
   )
   if (sumOfLines === invoice.subtotalCents) return null
 
-  const overchargeCents = Math.abs(invoice.subtotalCents - sumOfLines)
+  const overchargeCents = Math.max(0, invoice.subtotalCents - sumOfLines)
 
   return {
     invoiceId: invoice.id,
