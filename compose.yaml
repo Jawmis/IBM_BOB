@@ -1,12 +1,29 @@
 services:
   ledgerguard:
     build: .
+    image: ledgerguard:local
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${LEDGERGUARD_PORT:-3000}:3000"
     volumes:
       - ledgerguard-data:/data
     environment:
       LLM_PROVIDER: mock
     restart: unless-stopped
+  worker:
+    image: ledgerguard:local
+    command: ["node", "container-start.mjs", "worker"]
+    volumes:
+      - ledgerguard-data:/data
+    environment:
+      LLM_PROVIDER: mock
+    depends_on:
+      ledgerguard:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "const fs=require('fs');process.exit(Date.now()-Number(fs.readFileSync('/tmp/ledgerguard-worker-heartbeat','utf8'))<180000?0:1)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
 volumes:
   ledgerguard-data:

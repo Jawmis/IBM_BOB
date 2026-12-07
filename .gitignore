@@ -19,6 +19,15 @@
 
 # production
 /build
+/dist
+/data/documents/
+/data/settings/
+/output/
+/tmp/
+*.backup-*
+prisma/*.db
+prisma/*.db-shm
+prisma/*.db-wal
 
 # misc
 .DS_Store

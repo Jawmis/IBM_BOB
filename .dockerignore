@@ -10,3 +10,8 @@ coverage
 .bob
 .claude
 .windsurf
+dist
+output
+tmp
+data/documents
+data/settings
