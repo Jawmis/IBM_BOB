@@ -32,7 +32,11 @@ export async function callLLM(
   }
 
   if (PROVIDER === "openai") {
-    return callOpenAI(prompt, format);
+    try { return await callOpenAI(prompt, format); }
+    catch (error) {
+      const status = (error as { status?: number }).status;
+      throw new Error(`OpenAI request failed${typeof status === 'number' ? ` (${status})` : ''}. Check the provider key and network settings.`);
+    }
   }
 
   if (PROVIDER === "gemini") {

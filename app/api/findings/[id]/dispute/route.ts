@@ -14,6 +14,10 @@ export async function POST(
         include: { invoice: { include: { vendor: true } } },
       });
       if (!f) throw new ApiError("Finding not found", 404);
+      if (f.overchargeCents <= 0)
+        throw new ApiError(
+          "This arithmetic finding has no overcharge to dispute. Review it as an informational discrepancy.",
+        );
       if (f.disputeDraft)
         return {
           disputeDraft: f.disputeDraft,

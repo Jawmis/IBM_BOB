@@ -25,8 +25,16 @@ export async function runAndPersistAudit(
     },
     include: { lineItems: true },
   });
+  const siblingCache = new Map<string, typeof invoices>();
+  const vendorRevisions = new Map<string, number>();
   let count = 0;
   for (const invoice of invoices) {
+    if (!vendorRevisions.has(invoice.vendorId))
+      vendorRevisions.set(
+        invoice.vendorId,
+        (await db.vendor.findUniqueOrThrow({ where: { id: invoice.vendorId } }))
+          .auditRevision,
+      );
     const date = invoice.billingDate ?? invoice.invoiceDate;
     const candidates = await db.contract.findMany({
       where: {
@@ -66,25 +74,26 @@ export async function runAndPersistAudit(
       });
       continue;
     }
-    const siblings = await db.invoice.findMany({
-      where: {
-        vendorId: invoice.vendorId,
-        billingPeriod: invoice.billingPeriod,
-        currency: invoice.currency,
-        workspaceId: "local",
-        reviewStatus: "APPROVED",
-      },
-      include: { lineItems: true },
-      orderBy: { id: "asc" },
-    });
+    const scope = `${invoice.vendorId}:${invoice.billingPeriod}:${invoice.currency}`;
+    let siblings = siblingCache.get(scope);
+    if (!siblings)
+      siblings = await db.invoice.findMany({
+        where: {
+          vendorId: invoice.vendorId,
+          billingPeriod: invoice.billingPeriod,
+          currency: invoice.currency,
+          workspaceId: "local",
+          reviewStatus: "APPROVED",
+        },
+        include: { lineItems: true },
+        orderBy: { id: "asc" },
+      });
+    siblingCache.set(scope, siblings);
     const findings = runAudit(invoice, contract, siblings);
     const snapshot = JSON.stringify({
-      invoiceId: invoice.id,
-      revision: invoice.revision,
-      siblings: siblings.map((s) => [s.id, s.revision, s.totalCents]),
-      contractId: contract.id,
-      version: contract.version,
-      rules: contract.extractedRulesJson,
+      invoice,
+      siblings,
+      contract,
     });
     const persist = async (tx: DB) => {
       if (
@@ -94,19 +103,10 @@ export async function runAndPersistAudit(
         }))
       )
         throw new Error("Job lease lost");
-      const current = await tx.invoice.findMany({
-        where: {
-          vendorId: invoice.vendorId,
-          billingPeriod: invoice.billingPeriod,
-          currency: invoice.currency,
-          reviewStatus: "APPROVED",
-        },
-        orderBy: { id: "asc" },
+      const current = await tx.vendor.findUniqueOrThrow({
+        where: { id: invoice.vendorId },
       });
-      if (
-        hash(current.map((s) => [s.id, s.revision, s.totalCents])) !==
-        hash(siblings.map((s) => [s.id, s.revision, s.totalCents]))
-      )
+      if (current.auditRevision !== vendorRevisions.get(invoice.vendorId))
         throw new Error("Audit inputs changed; retry required");
       const run = await tx.auditRun.create({
         data: {
@@ -140,7 +140,10 @@ export async function runAndPersistAudit(
               (!!existing?.disputeDraft && existing.evidenceHash !== eh),
             supersededAt: null,
             lastSeenRunId: run.id,
-            rowVersion: { increment: 1 },
+            rowVersion:
+              existing?.evidenceHash !== eh || existing?.supersededAt
+                ? { increment: 1 }
+                : undefined,
           },
         });
         seen.push(saved.id);

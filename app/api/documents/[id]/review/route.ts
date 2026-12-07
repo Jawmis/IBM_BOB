@@ -135,6 +135,10 @@ export async function POST(
             },
           });
         }
+        await tx.vendor.update({
+          where: { id: doc.vendorId },
+          data: { auditRevision: { increment: 1 } },
+        });
         await tx.auditLog.create({
           data: {
             ...ctx,

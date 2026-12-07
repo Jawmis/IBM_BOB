@@ -33,6 +33,7 @@ export async function migrate(databasePath) {
     })()
     db.pragma('foreign_keys = ON')
   }
+  if (!db.prepare('PRAGMA table_info(Vendor)').all().some(c => c.name === 'auditRevision')) db.exec('ALTER TABLE Vendor ADD COLUMN auditRevision INTEGER NOT NULL DEFAULT 0')
   db.close()
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

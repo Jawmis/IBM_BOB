@@ -41,6 +41,7 @@ model Document {
   invoices Invoice[]
   jobs Job[]
   @@unique([workspaceId, vendorId, kind, sha256])
+  @@index([storageKey])
 }
 
 model Job {
@@ -133,6 +134,7 @@ model AuditLog {
 }
 
 model Vendor {
+  auditRevision Int @default(0)
   workspaceId String @default("local")
   documents Document[]
   id           String     @id @default(cuid())

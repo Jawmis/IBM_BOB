@@ -121,6 +121,7 @@ CREATE TABLE "AuditLog" (
 PRAGMA defer_foreign_keys=ON;
 PRAGMA foreign_keys=OFF;
 CREATE TABLE "new_Vendor" (
+    "auditRevision" INTEGER NOT NULL DEFAULT 0,
     "workspaceId" TEXT NOT NULL DEFAULT 'local',
     "id" TEXT NOT NULL PRIMARY KEY,
     "name" TEXT NOT NULL,
