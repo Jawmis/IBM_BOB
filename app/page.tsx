@@ -1,694 +1,730 @@
 "use client";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import useSWR from "swr";
+import {
+  api,
+  label,
+  money,
+  type Dashboard,
+  type DocumentRecord,
+} from "./components/workspace-types";
+import { Trend } from "./components/Trend";
+import { IngestionDialog } from "./components/IngestionDialog";
+import { ReviewDialog } from "./components/ReviewDialog";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { EvidenceInspector } from "./components/EvidenceInspector";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-
-type Vendor = { id: string; name: string; contactEmail?: string | null };
-type Finding = {
-  id: string;
-  ruleType: string;
-  severity: string;
-  expectedCents: number | null;
-  billedCents: number | null;
-  overchargeCents: number;
-  citedClauseSection: string | null;
-  citedClauseQuote: string | null;
-  explanation: string;
-  disputeDraft: string | null;
-  resolved: boolean;
-  invoice: { invoiceNumber: string; billingPeriod: string; vendor: Vendor };
-  lineItem?: {
-    description: string;
-    skuOrRole: string;
-    quantity: number;
-    unitPriceCents: number;
-    lineTotalCents: number;
-  } | null;
-};
-type Dashboard = {
-  extractionMode: string;
-  kpis: {
-    totalSpendCents: number;
-    totalLeakageCents: number;
-    leakageRatePercent: number;
-    flaggedInvoiceCount: number;
-  };
-  findings: Finding[];
-};
-
-const money = (cents: number | null | undefined) =>
-  cents == null
-    ? "—"
-    : new Intl.NumberFormat("en-US", {
-        style: "currency",
-        currency: "USD",
-      }).format(cents / 100);
-const ruleName = (key: string) =>
-  key
-    .toLowerCase()
-    .replaceAll("_", " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-
-export default function Home() {
-  const [dashboard, setDashboard] = useState<Dashboard | null>(null);
-  const [vendors, setVendors] = useState<Vendor[]>([]);
-  const [selected, setSelected] = useState<Finding | null>(null);
-  const [vendorFilter, setVendorFilter] = useState("all");
-  const [ruleFilter, setRuleFilter] = useState("all");
+export default function Workspace() {
+  const [currency, setCurrency] = useState("USD");
+  const [view, setView] = useState<"findings" | "documents">("findings");
+  const [vendor, setVendor] = useState("all");
+  const [rule, setRule] = useState("all");
+  const [severity, setSeverity] = useState("all");
+  const [status, setStatus] = useState("active");
+  const [month, setMonth] = useState("all");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
   const [ascending, setAscending] = useState(false);
-  const [busy, setBusy] = useState("");
+  const [upload, setUpload] = useState(false);
+  const [review, setReview] = useState<DocumentRecord | null>(null);
+  const [settings, setSettings] = useState(false);
   const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
-  const [vendorId, setVendorId] = useState("");
-  const [newVendor, setNewVendor] = useState("");
-  const [draft, setDraft] = useState("");
-  const actionLock = useRef(false);
-
-  const refresh = useCallback(async () => {
-    const [d, v] = await Promise.all([
-      fetch("/api/dashboard"),
-      fetch("/api/vendors"),
-    ]);
-    const dj = await d.json();
-    const vj = await v.json();
-    if (!d.ok) throw new Error(dj.error ?? "Could not load dashboard");
-    if (!v.ok) throw new Error(vj.error ?? "Could not load vendors");
-    setDashboard(dj.data);
-    setSelected((current) =>
-      current
-        ? (dj.data.findings.find((f: Finding) => f.id === current.id) ?? null)
-        : null,
-    );
-    setVendors(vj.data ?? []);
-  }, []);
-
-  useEffect(() => {
-    refresh().catch((e) => setError(e.message));
-  }, [refresh]);
-
-  const visibleFindings = useMemo(
-    () =>
-      (dashboard?.findings ?? []).filter(
-        (f) =>
-          (vendorFilter === "all" || f.invoice.vendor.id === vendorFilter) &&
-          (ruleFilter === "all" || f.ruleType === ruleFilter),
-      ).sort((a, b) => ascending ? a.overchargeCents - b.overchargeCents : b.overchargeCents - a.overchargeCents),
-    [dashboard, vendorFilter, ruleFilter, ascending],
+  const [actionError, setActionError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [dark, setDark] = useState(false);
+  const { data, error, mutate } = useSWR<Dashboard>(
+    `/api/dashboard?currency=${currency}`,
+    api,
+    { refreshInterval: 3000, revalidateOnFocus: true },
   );
-
-  async function runAction(label: string, action: () => Promise<void>) {
-    if (actionLock.current) return;
-    actionLock.current = true;
-    setBusy(label);
-    setError("");
-    setNotice("");
+  const { data: documents = [], mutate: refreshDocuments } = useSWR<
+    DocumentRecord[]
+  >("/api/documents", api, { refreshInterval: 2000 });
+  const { data: vendors = [], mutate: refreshVendors } = useSWR<
+    { id: string; name: string }[]
+  >("/api/vendors", api);
+  const refresh = useCallback(async () => {
+    await Promise.all([mutate(), refreshDocuments(), refreshVendors()]);
+  }, [mutate, refreshDocuments, refreshVendors]);
+  useEffect(() => {
     try {
-      await action();
+      const d = localStorage.getItem("ledgerguard-theme") === "dark";
+      setDark(d);
+      document.documentElement.dataset.theme = d ? "dark" : "light";
+    } catch {}
+  }, []);
+  function toggleTheme() {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.dataset.theme = next ? "dark" : "light";
+    try {
+      localStorage.setItem("ledgerguard-theme", next ? "dark" : "light");
+    } catch {}
+  }
+  const visible = useMemo(
+    () =>
+      (data?.findings ?? [])
+        .filter(
+          (f) =>
+            (vendor === "all" || f.invoice.vendorId === vendor) &&
+            (rule === "all" || f.ruleType === rule) &&
+            (severity === "all" || f.severity === severity) &&
+            (month === "all" || f.invoice.billingPeriod === month) &&
+            (status === "all" || status === "superseded"
+              ? status === "all" || !!f.supersededAt
+              : status === "active"
+                ? !f.supersededAt &&
+                  !["RECOVERED", "DISMISSED"].includes(f.status)
+                : !f.supersededAt && f.status === status),
+        )
+        .sort((a, b) =>
+          ascending
+            ? a.overchargeCents - b.overchargeCents
+            : b.overchargeCents - a.overchargeCents,
+        ),
+    [data, vendor, rule, severity, month, status, ascending],
+  );
+  const selected = data?.findings.find((f) => f.id === selectedId);
+  const select = useCallback(
+    (id: string | null) => {
+      if (
+        dirty &&
+        !window.confirm(
+          "Your draft has unsaved changes. Leave this finding without saving?",
+        )
+      )
+        return;
+      setDirty(false);
+      setSelectedId(id);
+    },
+    [dirty],
+  );
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) ||
+        target.isContentEditable ||
+        !["j", "k"].includes(e.key) ||
+        !visible.length ||
+        upload ||
+        review ||
+        settings
+      )
+        return;
+      e.preventDefault();
+      const i = visible.findIndex((f) => f.id === selectedId);
+      select(
+        visible[
+          Math.max(
+            0,
+            Math.min(visible.length - 1, i + (e.key === "j" ? 1 : -1)),
+          )
+        ].id,
+      );
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [visible, selectedId, select, upload, review, settings]);
+  async function demo() {
+    if (busy) return;
+    setBusy(true);
+    setActionError("");
+    try {
+      const result = await api<{ message: string }>("/api/demo/seed", {
+        method: "POST",
+      });
+      setNotice(result.message);
+      await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
+      setActionError((e as Error).message);
     } finally {
-      setBusy("");
-      actionLock.current = false;
+      setBusy(false);
     }
   }
-
-  async function loadDemo() {
-    if (
-      !window.confirm(
-        "Load 50 demo invoices? This replaces all current vendors, contracts, invoices, and findings.",
-      )
-    )
-      return;
-    await runAction("demo", async () => {
-      const response = await fetch("/api/demo/seed", { method: "POST" });
-      const json = await response.json();
-      if (!response.ok) throw new Error(json.error ?? "Demo load failed");
-      await refresh();
-      setSelected(null);
-      setDraft("");
-      setVendorId("");
-      setVendorFilter("all");
-      setRuleFilter("all");
-      setNotice(
-        `Loaded ${json.data.invoicesLoaded} invoices and found ${json.data.findingsCreated} billing issues.`,
-      );
-    });
+  async function retry(jobId: string) {
+    try {
+      await api(`/api/jobs/${jobId}/retry`, { method: "POST" });
+      await refreshDocuments();
+    } catch (e) {
+      setActionError((e as Error).message);
+    }
   }
-
-  async function createVendor() {
-    await runAction("vendor", async () => {
-      const response = await fetch("/api/vendors", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newVendor }),
-      });
-      const json = await response.json();
-      if (!response.ok)
-        throw new Error(json.error ?? "Could not create vendor");
-      setNewVendor("");
-      await refresh();
-      setVendorId(json.data.id);
-      setNotice("Vendor added.");
-    });
-  }
-
-  async function upload(
-    fileList: FileList | null,
-    kind: "contract" | "invoice",
-  ) {
-    if (!fileList?.length) return;
-    await runAction(kind, async () => {
-      if (!vendorId) throw new Error("Select a vendor before uploading.");
-      const form = new FormData();
-      form.set("vendorId", vendorId);
-      Array.from(fileList).forEach((f) => form.append("file", f));
-      const response = await fetch(
-        kind === "contract" ? "/api/contracts" : "/api/invoices",
-        { method: "POST", body: form },
-      );
-      const json = await response.json();
-      if (!response.ok) throw new Error(json.error ?? "Upload failed");
-      await refresh();
-      setNotice(
-        kind === "invoice"
-          ? `Uploaded ${json.data.created} invoice(s); ${json.data.findingsCreated} finding(s) created.`
-          : "Contract uploaded and billing rules extracted.",
-      );
-    });
-  }
-
-  async function generateDraft(finding: Finding) {
-    await runAction("draft", async () => {
-      const response = await fetch(`/api/findings/${finding.id}/dispute`, {
-        method: "POST",
-      });
-      const json = await response.json();
-      if (!response.ok)
-        throw new Error(json.error ?? "Draft generation failed");
-      setDraft(json.data.disputeDraft);
-      await refresh();
-    });
-  }
-
-  async function toggleResolved(finding: Finding) {
-    await runAction("resolve", async () => {
-      const response = await fetch(`/api/findings/${finding.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ resolved: !finding.resolved }),
-      });
-      const json = await response.json();
-      if (!response.ok)
-        throw new Error(json.error ?? "Could not update finding");
-      await refresh();
-      setSelected((current) =>
-        current ? { ...current, resolved: json.data.resolved } : current,
-      );
-      setNotice(
-        json.data.resolved ? "Finding marked resolved." : "Finding reopened.",
-      );
-    });
-  }
-
-  const k = dashboard?.kpis;
+  const pending = documents.filter((d) => d.reviewStatus === "NEEDS_REVIEW");
+  const running = documents.filter((d) =>
+    d.jobs.some((j) => ["QUEUED", "RUNNING", "RETRY_WAIT"].includes(j.status)),
+  ).length;
   return (
-    <main className="min-h-screen bg-[#f5f7fb] text-slate-900">
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between px-6 py-4">
-          <a className="flex items-center gap-3" href="#top">
-            <span className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-600 text-lg font-black text-white">
-              L
-            </span>
-            <span>
-              <b className="block text-lg tracking-tight">LedgerGuard</b>
-              <small className="text-slate-500">Contract intelligence</small>
-            </span>
-          </a>
-          <nav className="hidden items-center gap-7 text-sm font-medium text-slate-600 md:flex">
-            <a href="#overview" className="hover:text-indigo-700">
-              Overview
-            </a>
-            <a href="#findings" className="hover:text-indigo-700">
-              Findings
-            </a>
-            <a href="#uploads" className="hover:text-indigo-700">
-              Documents
-            </a>
-          </nav>
+    <div className="workspace-shell">
+      <header className="workspace-header">
+        <a className="brand" href="#">
+          <span className="brand-symbol">
+            L<span>↗</span>
+          </span>
+          LedgerGuard<span className="workspace-tag">Workspace</span>
+        </a>
+        <nav aria-label="Workspace">
           <button
-            onClick={loadDemo}
-            disabled={!!busy}
-            className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
+            className={view === "findings" ? "nav-active" : ""}
+            onClick={() => setView("findings")}
           >
-            {busy === "demo" ? "Loading demo…" : "Load demo data"}
+            Overview
+          </button>
+          <button
+            className={view === "documents" ? "nav-active" : ""}
+            onClick={() => setView("documents")}
+          >
+            Documents
+            {pending.length > 0 && (
+              <span className="count">{pending.length}</span>
+            )}
+          </button>
+        </nav>
+        <div className="header-actions">
+          <button
+            className={`environment-pill ${data?.extractionMode === "mock" ? "mock" : ""}`}
+            onClick={() => setSettings(true)}
+          >
+            <span />
+            {!data
+              ? "Connecting…"
+              : data.extractionMode === "mock"
+                ? "Mock AI mode"
+                : `Live: ${label(data.extractionMode)}`}
+          </button>
+          <button
+            className="icon-button"
+            onClick={toggleTheme}
+            aria-label={dark ? "Use light theme" : "Use dark theme"}
+          >
+            {dark ? "☀" : "◐"}
+          </button>
+          <button className="button primary" onClick={() => setUpload(true)}>
+            ＋ Add documents
           </button>
         </div>
       </header>
-
-      <div id="top" className="mx-auto max-w-[1440px] px-6 py-8">
-        <section
-          id="overview"
-          className="mb-8 flex flex-wrap items-end justify-between gap-4"
-        >
+      <main className="workspace-main">
+        <div className="page-top">
           <div>
-            <p className="mb-2 text-xs font-bold uppercase tracking-[.18em] text-indigo-600">
-              Spend assurance / overview
-            </p>
-            <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
-              Find the money hiding in your invoices.
+            <p className="eyebrow">Spend assurance</p>
+            <h1>
+              {view === "findings"
+                ? "Every charge. Accounted for."
+                : "Your evidence, organized."}
             </h1>
-            <p className="mt-2 text-slate-500">
-              Contract terms checked against every billed line, with evidence
-              ready to act on.
+            <p className="muted">
+              {view === "findings"
+                ? "Find billing leakage. Verify the evidence. Recover with confidence."
+                : "Original files, extraction review, and background audit progress."}
             </p>
           </div>
-          <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800">
-            ● Audit engine ready
-          </span>
-        </section>
-
-        {error && (
-          <div
-            role="alert"
-            className="mb-5 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
-          >
-            {error}
-            <button onClick={() => setError("")} aria-label="Dismiss error">
-              ×
+          <div className="inline-fields">
+            <select
+              aria-label="Reporting currency"
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+            >
+              {["USD", "EUR", "GBP"].map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+            <button className="button secondary" disabled={busy} onClick={demo}>
+              {busy ? "Adding benchmark…" : "Load demo"}
+            </button>
+          </div>
+        </div>
+        {(error || actionError) && (
+          <div role="alert" className="notice error">
+            {actionError || error.message}
+            <button
+              className="text-button"
+              onClick={() => {
+                setActionError("");
+                void refresh();
+              }}
+            >
+              Retry
             </button>
           </div>
         )}
         {notice && (
-          <div
-            role="status"
-            className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
-          >
+          <div role="status" className="notice success">
             {notice}
+            <button
+              className="icon-button"
+              aria-label="Dismiss notification"
+              onClick={() => setNotice("")}
+            >
+              ×
+            </button>
           </div>
         )}
-      {dashboard?.extractionMode === 'mock' && <p className="mb-5 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Demo extraction mode: contract and PDF uploads use sample rules/data. CSV invoices are parsed from your file. Configure an AI provider for real document extraction.</p>}
-        {error && (
+        {(pending.length > 0 || running > 0) && (
           <button
-            className="mb-4 text-sm font-semibold text-indigo-700"
-            onClick={() => runAction("refresh", refresh)}
+            className="review-banner"
+            onClick={() => setView("documents")}
           >
-            Retry loading data
+            <span className="signal-dot amber" />
+            <strong>
+              {pending.length}{" "}
+              {pending.length === 1 ? "document needs" : "documents need"}{" "}
+              review
+            </strong>
+            <span className="muted">
+              {running
+                ? `${running} processing in the background`
+                : "Verify extracted terms before they reach the audit engine"}
+            </span>
+            <span>Review documents →</span>
           </button>
         )}
-
-        <section className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {[
-            [
-              "Total spend audited",
-              money(k?.totalSpendCents),
-              "Across all processed invoices",
-              "◫",
-            ],
-            [
-              "Leakage identified",
-              money(k?.totalLeakageCents),
-              "Potential recoverable spend",
-              "↗",
-            ],
-            [
-              "Leakage rate",
-              k ? `${k.leakageRatePercent}%` : "—",
-              "Of total audited spend",
-              "%",
-            ],
-            [
-              "Invoices flagged",
-              k?.flaggedInvoiceCount ?? "—",
-              "Invoices with findings",
-              "⚑",
-            ],
-          ].map(([label, value, sub, icon], i) => (
-            <article
-              key={label}
-              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
-            >
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-medium text-slate-500">{label}</p>
-                <span
-                  className={`grid h-9 w-9 place-items-center rounded-xl ${i === 1 ? "bg-rose-50 text-rose-600" : "bg-indigo-50 text-indigo-600"}`}
+        {view === "findings" ? (
+          <>
+            <section className="hero-summary">
+              <div className="hero-balances">
+                <div>
+                  <div className="metric-label">
+                    Active flagged exposure{" "}
+                    <span
+                      title={data?.exposurePolicy}
+                      aria-label="Conservative estimate"
+                    >
+                      ⓘ
+                    </span>
+                  </div>
+                  <div className="hero-value numeric">
+                    {data
+                      ? money(data.kpis.flaggedExposureCents, currency)
+                      : "—"}
+                  </div>
+                  <p className="muted fine">
+                    Conservative estimate ·{" "}
+                    {data?.kpis.flaggedInvoiceCount ?? 0} flagged invoices
+                  </p>
+                </div>
+                <div className="recovered-metric">
+                  <div className="metric-label">Confirmed recovered</div>
+                  <div className="recovered-value numeric text-green">
+                    {data ? money(data.kpis.recoveredCents, currency) : "—"}
+                  </div>
+                  <p className="muted fine">Logged credits and refunds</p>
+                </div>
+                <div className="audited-metric">
+                  <div className="metric-label">Spend covered by audit</div>
+                  <strong className="numeric">
+                    {data ? money(data.kpis.totalSpendCents, currency) : "—"}
+                  </strong>
+                  <p className="muted fine">
+                    {currency} only · currencies are never combined
+                  </p>
+                </div>
+              </div>
+              <Trend points={data?.trend ?? []} currency={currency} />
+            </section>
+            <section className="watchlist" aria-label="Vendor watchlist">
+              <button
+                className={`watch-pill ${vendor === "all" ? "selected" : ""}`}
+                onClick={() => setVendor("all")}
+              >
+                <span>All vendors</span>
+                <strong className="numeric">
+                  {money(data?.kpis.flaggedExposureCents ?? 0, currency)}
+                </strong>
+                <small>Active exposure</small>
+              </button>
+              {data?.vendors.map((v) => (
+                <button
+                  className={`watch-pill ${vendor === v.id ? "selected" : ""}`}
+                  key={v.id}
+                  onClick={() => setVendor(vendor === v.id ? "all" : v.id)}
                 >
-                  {icon}
+                  <span>
+                    <i className="vendor-avatar">{v.name.slice(0, 1)}</i>
+                    {v.name}
+                  </span>
+                  <strong
+                    className={`numeric ${v.exposureCents ? "text-coral" : ""}`}
+                  >
+                    {money(v.exposureCents, currency)}
+                  </strong>
+                  <small>
+                    {v.findingCount} open{" "}
+                    {v.findingCount === 1 ? "finding" : "findings"}
+                  </small>
+                </button>
+              ))}
+            </section>
+            <section className="findings-section">
+              <div className="section-heading">
+                <div>
+                  <h2>
+                    Audit findings{" "}
+                    <span className="count">{visible.length}</span>
+                  </h2>
+                  <p className="muted fine">
+                    Evidence first. Every amount traces back to a rule and
+                    source.
+                  </p>
+                </div>
+                <span className="keyboard-hint">
+                  <kbd>j</kbd>
+                  <kbd>k</kbd> navigate · <kbd>e</kbd> edit draft
                 </span>
               </div>
-              <p className="mt-3 text-3xl font-bold tracking-tight">{value}</p>
-              <p className="mt-1 text-xs text-slate-500">{sub}</p>
-            </article>
-          ))}
-        </section>
-
-        <section
-          id="findings"
-          className="mb-8 grid gap-6 xl:grid-cols-[minmax(0,1fr)_390px]"
-        >
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-              <div>
-                <h2 className="font-bold">Audit findings</h2>
-                <p className="mt-1 text-xs text-slate-500">
-                  Prioritized by potential recovery amount
-                </p>
-              </div>
-              <div className="flex gap-2">
+              <div className="filter-bar">
+                <label className="sr-only" htmlFor="rule">
+                  Rule type
+                </label>
                 <select
-                  aria-label="Filter by vendor"
-                  value={vendorFilter}
-                  onChange={(e) => setVendorFilter(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
-                >
-                  <option value="all">All vendors</option>
-                  {vendors.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Filter by rule"
-                  value={ruleFilter}
-                  onChange={(e) => setRuleFilter(e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                  id="rule"
+                  value={rule}
+                  onChange={(e) => setRule(e.target.value)}
                 >
                   <option value="all">All rules</option>
-                  {Array.from(
-                    new Set((dashboard?.findings ?? []).map((f) => f.ruleType)),
-                  ).map((r) => (
+                  {[
+                    ...new Set((data?.findings ?? []).map((f) => f.ruleType)),
+                  ].map((r) => (
                     <option key={r} value={r}>
-                      {ruleName(r)}
+                      {label(r)}
                     </option>
                   ))}
                 </select>
-              </div>
-            </div>
-            {!dashboard ? (
-              <div className="p-12 text-center text-sm text-slate-500">
-                {error ? 'Dashboard unavailable. Use Retry loading data above.' : 'Loading audit results…'}
-              </div>
-            ) : visibleFindings.length === 0 ? (
-              <div className="p-12 text-center">
-                <p className="font-semibold">No findings to show</p>
-                <p className="mt-1 text-sm text-slate-500">
-                  Load the demo dataset or upload invoices to run an audit.
-                </p>
-                <button
-                  onClick={loadDemo}
-                  disabled={!!busy}
-                  className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
+                <select
+                  aria-label="Severity"
+                  value={severity}
+                  onChange={(e) => setSeverity(e.target.value)}
                 >
-                  Load demo data
+                  <option value="all">All severities</option>
+                  {["HIGH", "MEDIUM", "LOW"].map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Finding status"
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                >
+                  <option value="active">Active findings</option>
+                  <option value="all">All history</option>
+                  {[
+                    "FLAGGED",
+                    "UNDER_REVIEW",
+                    "DISPUTE_SENT",
+                    "RECOVERED",
+                    "DISMISSED",
+                  ].map((s) => (
+                    <option key={s} value={s}>
+                      {label(s)}
+                    </option>
+                  ))}
+                  <option value="superseded">Superseded</option>
+                </select>
+                <select
+                  aria-label="Billing month"
+                  value={month}
+                  onChange={(e) => setMonth(e.target.value)}
+                >
+                  <option value="all">All billing months</option>
+                  {[
+                    ...new Set(
+                      (data?.invoices ?? []).map((i) => i.billingPeriod),
+                    ),
+                  ]
+                    .sort()
+                    .reverse()
+                    .map((m) => (
+                      <option key={m}>{m}</option>
+                    ))}
+                </select>
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    setVendor("all");
+                    setRule("all");
+                    setSeverity("all");
+                    setStatus("active");
+                    setMonth("all");
+                  }}
+                >
+                  Reset filters
                 </button>
               </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+              <div className="table-scroll">
+                <table className="findings-table">
+                  <thead>
                     <tr>
-                      {[
-                        "Vendor / invoice",
-                        "Finding",
-                        "Billed",
-                        "Expected",
-                        "Potential recovery",
-                        "Status",
-                      ].map((h) => (
-                        <th
-                          key={h}
-                          className="whitespace-nowrap px-5 py-3 font-semibold"
-                        >
-                          {h === 'Potential recovery' ? <button onClick={() => setAscending(!ascending)}>Potential recovery {ascending ? '↑' : '↓'}</button> : h}
-                        </th>
-                      ))}
+                      <th>Vendor / invoice</th>
+                      <th>Finding</th>
+                      <th>Status</th>
+                      <th className="number">Billed</th>
+                      <th className="number">Expected</th>
+                      <th className="number">
+                        <button onClick={() => setAscending(!ascending)}>
+                          Variance {ascending ? "↑" : "↓"}
+                        </button>
+                      </th>
+                      <th />
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {visibleFindings.map((f) => (
+                  <tbody>
+                    {visible.map((f) => (
                       <tr
                         key={f.id}
-                        tabIndex={0}
-                        aria-label={`Inspect ${f.invoice.invoiceNumber}: ${ruleName(f.ruleType)}`}
-                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(f); setDraft(f.disputeDraft ?? ''); } }}
-                        onClick={() => {
-                          setSelected(f);
-                          setDraft(f.disputeDraft ?? "");
-                        }}
-                        className={`cursor-pointer transition hover:bg-indigo-50/50 ${selected?.id === f.id ? "bg-indigo-50" : ""}`}
+                        className={f.supersededAt ? "superseded" : ""}
+                        onClick={() => select(f.id)}
                       >
-                        <td className="whitespace-nowrap px-5 py-4">
-                          <b className="block">{f.invoice.vendor.name}</b>
-                          <span className="text-xs text-slate-500">
-                            {f.invoice.invoiceNumber} ·{" "}
-                            {f.invoice.billingPeriod}
+                        <td>
+                          <div className="vendor-cell">
+                            <span className="vendor-avatar">
+                              {f.invoice.vendor.name[0]}
+                            </span>
+                            <span>
+                              <strong>{f.invoice.vendor.name}</strong>
+                              <small className="numeric muted">
+                                {f.invoice.invoiceNumber} ·{" "}
+                                {f.invoice.billingPeriod}
+                              </small>
+                            </span>
+                          </div>
+                        </td>
+                        <td>
+                          <strong className="rule-label">
+                            {label(f.ruleType)}
+                          </strong>
+                          <span className="severity">
+                            <span
+                              className={`severity-dot ${f.severity.toLowerCase()}`}
+                            />
+                            {label(f.severity)}
                           </span>
                         </td>
-                        <td className="whitespace-nowrap px-5 py-4">
-                          <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">
-                            {ruleName(f.ruleType)}
+                        <td>
+                          <span
+                            className={`badge ${f.supersededAt ? "neutral" : f.status === "RECOVERED" ? "green" : f.status === "UNDER_REVIEW" ? "amber" : "neutral"}`}
+                          >
+                            {f.supersededAt ? "Superseded" : label(f.status)}
                           </span>
+                          {f.evidenceStale && (
+                            <small className="text-amber">
+                              Draft needs review
+                            </small>
+                          )}
                         </td>
-                        <td className="px-5 py-4">{money(f.billedCents)}</td>
-                        <td className="px-5 py-4">{money(f.expectedCents)}</td>
-                        <td className="whitespace-nowrap px-5 py-4 font-bold text-rose-600">
-                          {money(f.overchargeCents)}
+                        <td className="number numeric">
+                          {f.billedCents === null
+                            ? "—"
+                            : money(f.billedCents, currency)}
                         </td>
-                        <td className="px-5 py-4 text-xs">{f.resolved ? 'Resolved' : 'Open'}</td>
+                        <td className="number numeric muted">
+                          {f.expectedCents === null
+                            ? "—"
+                            : money(f.expectedCents, currency)}
+                        </td>
+                        <td className="number numeric text-coral">
+                          <strong>{money(f.overchargeCents, currency)}</strong>
+                        </td>
+                        <td>
+                          <button
+                            className="icon-button"
+                            aria-label={`Inspect ${f.invoice.invoiceNumber} ${label(f.ruleType)}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              select(f.id);
+                            }}
+                          >
+                            ↗
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            )}
-          </div>
-
-          <aside className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            {selected ? (
-              <>
-                <div className="flex items-start justify-between">
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-widest text-indigo-600">
-                      Finding details
-                    </p>
-                    <h2 className="mt-2 text-xl font-bold">
-                      {ruleName(selected.ruleType)}
-                    </h2>
-                    <p className="mt-1 text-sm text-slate-500">
-                      {selected.invoice.vendor.name} ·{" "}
-                      {selected.invoice.invoiceNumber}
-                    </p>
-                  </div>
+              {!visible.length && (
+                <div className="empty-state">
+                  <span className="empty-icon">✓</span>
+                  <h3>
+                    {!data
+                      ? "Loading your workspace…"
+                      : data.findings.length
+                        ? "No findings match these filters."
+                        : "Your next audit starts here."}
+                  </h3>
+                  <p className="muted">
+                    Upload a vendor agreement and invoices, or load the
+                    benchmark to explore the workspace.
+                  </p>
                   <button
-                    onClick={() => {
-                      setSelected(null);
-                      setDraft("");
-                    }}
-                    className="text-xl text-slate-400"
-                    aria-label="Close finding"
+                    className="button primary"
+                    onClick={() => setUpload(true)}
                   >
-                    ×
+                    Add documents
                   </button>
                 </div>
-                <div className="mt-5 rounded-xl bg-rose-50 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-rose-700">
-                    Potential recovery
-                  </p>
-                  <p className="mt-1 text-2xl font-bold text-rose-700">
-                    {money(selected.overchargeCents)}
-                  </p>
-                </div>
-                <p className="mt-4 text-sm leading-6 text-slate-600">
-                  {selected.explanation}
-                </p>
-                <p className="mt-2 text-xs font-semibold text-slate-500">
-                  {selected.severity} severity ·{" "}
-                  {selected.resolved ? "Resolved" : "Open"} · Billed{" "}
-                  {money(selected.billedCents)} / Expected{" "}
-                  {money(selected.expectedCents)}
-                </p>
-                <button
-                  onClick={() => toggleResolved(selected)}
-                  disabled={!!busy}
-                  className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-60"
-                >
-                  {selected.resolved ? "Reopen finding" : "Mark resolved"}
-                </button>
-                {selected.lineItem && (
-                  <div className="mt-5 border-t border-slate-100 pt-4">
-                    <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                      Invoice line
-                    </h3>
-                    <p className="mt-2 font-semibold">
-                      {selected.lineItem.description}
+              )}
+              <p className="fine muted table-note">
+                {data?.exposurePolicy} Rule signals are review candidates, not
+                confirmed recoveries.
+              </p>
+            </section>
+            {(data?.invoices ?? []).some((i) => i.auditWarning) && (
+              <section className="warnings-section">
+                <h3>Coverage needs attention</h3>
+                {data?.invoices
+                  .filter((i) => i.auditWarning)
+                  .map((i) => (
+                    <p className="notice amber" key={i.id}>
+                      <strong>{i.invoiceNumber}</strong> · {i.auditWarning}
                     </p>
-                    <p className="mt-1 text-sm text-slate-500">
-                      {selected.lineItem.skuOrRole} ·{" "}
-                      {selected.lineItem.quantity} ×{" "}
-                      {money(selected.lineItem.unitPriceCents)} ={" "}
-                      {money(selected.lineItem.lineTotalCents)}
-                    </p>
-                  </div>
-                )}
-                <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
-                  <h3 className="text-xs font-bold uppercase tracking-wide text-amber-900">
-                    Contract evidence
-                  </h3>
-                  <p className="mt-2 text-sm font-semibold text-amber-950">
-                    {selected.citedClauseSection ?? "No clause reference"}
-                  </p>
-                  <p className="mt-2 text-sm leading-6 text-amber-900">
-                    {selected.citedClauseQuote ??
-                      "Review the explanation and contract terms for supporting evidence."}
-                  </p>
-                </div>
-                <button
-                  onClick={() => generateDraft(selected)}
-                  disabled={!!busy}
-                  className="mt-5 w-full rounded-lg bg-indigo-600 px-4 py-3 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
-                >
-                  {busy === "draft"
-                    ? "Preparing draft…"
-                    : "Generate dispute email"}
-                </button>
-                {draft && (
-                  <div className="mt-4">
-                    <label
-                      className="text-xs font-bold uppercase tracking-wide text-slate-500"
-                      htmlFor="draft"
-                    >
-                      Dispute draft
-                    </label>
-                    <textarea
-                      id="draft"
-                      value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
-                      className="mt-2 min-h-48 w-full rounded-lg border border-slate-200 p-3 text-xs leading-5"
-                    />
-                    <div className="mt-2 flex gap-2">
-                      <button
-                        onClick={() =>
-                          navigator.clipboard
-                            .writeText(draft)
-                            .then(() => setNotice("Draft copied to clipboard."))
-                            .catch(() =>
-                              setError("Clipboard access is unavailable."),
-                            )
-                        }
-                        className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold"
-                      >
-                        Copy draft
-                      </button>
-                      <button
-                        onClick={() => {
-                          const a = document.createElement("a");
-                          a.href = URL.createObjectURL(
-                            new Blob([draft], { type: "text/plain" }),
-                          );
-                          a.download = `dispute-${selected.invoice.invoiceNumber}.txt`;
-                          a.click();
-                          URL.revokeObjectURL(a.href);
-                        }}
-                        className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold"
-                      >
-                        Download .txt
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="flex h-full min-h-64 flex-col items-center justify-center text-center">
-                <span className="grid h-12 w-12 place-items-center rounded-2xl bg-indigo-50 text-xl text-indigo-600">
-                  ⌕
-                </span>
-                <h2 className="mt-4 font-bold">Audit inspector</h2>
-                <p className="mt-2 max-w-xs text-sm leading-6 text-slate-500">
-                  Select a finding to review the invoice evidence, contract
-                  clause, and draft a dispute.
-                </p>
-              </div>
+                  ))}
+              </section>
             )}
-          </aside>
-        </section>
-
-        <section
-          id="uploads"
-          className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
-        >
-          <div className="mb-4">
-            <p className="text-xs font-bold uppercase tracking-widest text-indigo-600">
-              Bring your own data
-            </p>
-            <h2 className="mt-1 text-xl font-bold">Documents & vendors</h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Upload a contract first, then invoices for the same vendor.
-            </p>
-            <p className="mt-2 text-xs text-indigo-700">Try AcmeCloud with the <a className="underline" href="/demo/contract.txt" download>sample contract</a> and <a className="underline" href="/demo/invoice.csv" download>sample CSV invoice</a>. Up to 10 MB per file.</p>
-          </div>
-          <div className="grid gap-4 lg:grid-cols-[1fr_1fr_1fr]">
-            <div className="flex gap-2">
-              <input
-                value={newVendor}
-                onChange={(e) => setNewVendor(e.target.value)}
-                placeholder="New vendor name"
-                className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm"
-              />
-              <button
-                disabled={!newVendor.trim() || !!busy}
-                onClick={createVendor}
-                className="rounded-lg border border-slate-200 px-3 text-sm font-semibold"
-              >
-                Add
-              </button>
+          </>
+        ) : (
+          <section className="documents-section">
+            <div className="section-heading">
+              <h2>
+                Document inbox <span className="count">{documents.length}</span>
+              </h2>
+              <span className="muted fine">
+                Identical file hashes are imported once per vendor and document
+                type
+              </span>
             </div>
-            <select
-              aria-label="Select upload vendor"
-              value={vendorId}
-              onChange={(e) => setVendorId(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-            >
-              <option value="">Select vendor…</option>
-              {vendors.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
-            <div className="flex flex-wrap gap-2">
-              <label className="cursor-pointer rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold hover:bg-slate-50">
-                {busy === "contract" ? "Uploading…" : "Upload contract"}
-                <input
-                  className="hidden"
-                  type="file"
-                  accept=".pdf,.txt,text/plain,application/pdf"
-                  disabled={!!busy}
-                  onChange={(e) => {
-                    upload(e.target.files, "contract");
-                    e.currentTarget.value = "";
-                  }}
-                />
-              </label>
-              <label className="cursor-pointer rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-700">
-                {busy === "invoice" ? "Auditing…" : "Upload invoices"}
-                <input
-                  className="hidden"
-                  type="file"
-                  accept=".pdf,.csv,application/pdf,text/csv"
-                  multiple
-                  disabled={!!busy}
-                  onChange={(e) => {
-                    upload(e.target.files, "invoice");
-                    e.currentTarget.value = "";
-                  }}
-                />
-              </label>
-            </div>
-          </div>
-        </section>
-        <footer className="py-8 text-center text-xs text-slate-400">
-          LedgerGuard · Deterministic contract-to-invoice auditing
+            {!documents.length ? (
+              <div className="empty-state">
+                <h3>Build your evidence library.</h3>
+                <p className="muted">
+                  Every uploaded original stays available alongside its reviewed
+                  extraction.
+                </p>
+                <button
+                  className="button primary"
+                  onClick={() => setUpload(true)}
+                >
+                  Upload your first document
+                </button>
+              </div>
+            ) : (
+              documents.map((doc) => {
+                const job = doc.jobs[0];
+                return (
+                  <article className="document-row" key={doc.id}>
+                    <div className="document-icon">
+                      {doc.mediaType === "application/pdf"
+                        ? "PDF"
+                        : doc.mediaType === "text/csv"
+                          ? "CSV"
+                          : "TXT"}
+                    </div>
+                    <div className="document-info">
+                      <strong>{doc.originalName}</strong>
+                      <p className="fine muted">
+                        {doc.vendor.name} · {label(doc.kind)} · {doc.currency} ·{" "}
+                        {(doc.byteSize / 1024).toFixed(1)} KB ·{" "}
+                        {doc.provider === "mock"
+                          ? "Mock extraction"
+                          : doc.provider}
+                      </p>
+                      <p className="fine numeric muted">
+                        SHA-256 {doc.sha256.slice(0, 16)}…
+                      </p>
+                      {job && (
+                        <div className="job-progress">
+                          <progress
+                            value={job.progress}
+                            max="100"
+                            aria-label={`${doc.originalName} processing stage`}
+                          />
+                          <span className="fine">
+                            {job.status === "FAILED"
+                              ? "Failed"
+                              : label(job.stage)}
+                          </span>
+                        </div>
+                      )}
+                      {job?.error && (
+                        <p role="alert" className="fine text-coral">
+                          {job.error}
+                        </p>
+                      )}
+                    </div>
+                    <span
+                      className={`badge ${doc.reviewStatus === "NEEDS_REVIEW" ? "amber" : doc.reviewStatus === "APPROVED" ? "green" : "neutral"}`}
+                    >
+                      {label(doc.reviewStatus)}
+                    </span>
+                    <div className="inline-fields">
+                      <a
+                        className="button secondary small"
+                        target="_blank"
+                        rel="noreferrer"
+                        href={`/api/documents/${doc.id}/source`}
+                      >
+                        Original ↗
+                      </a>
+                      {doc.reviewStatus === "NEEDS_REVIEW" && (
+                        <button
+                          className="button primary small"
+                          onClick={() => setReview(doc)}
+                        >
+                          Review extraction
+                        </button>
+                      )}
+                      {job && ["FAILED", "RETRY_WAIT"].includes(job.status) && (
+                        <button
+                          className="button secondary small"
+                          onClick={() => retry(job.id)}
+                        >
+                          Retry
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </section>
+        )}
+        <footer className="workspace-footer">
+          <span>LedgerGuard · Evidence-backed spend assurance</span>
+          <span className="muted">
+            Local workspace ·{" "}
+            {data?.extractionMode === "mock"
+              ? "Sample AI extraction"
+              : "Live document extraction"}{" "}
+            · Deterministic audit engine
+          </span>
         </footer>
-      </div>
-    </main>
+      </main>
+      {upload && (
+        <IngestionDialog
+          vendors={vendors}
+          close={() => setUpload(false)}
+          refresh={refresh}
+        />
+      )}
+      {review && (
+        <ReviewDialog
+          key={review.id}
+          doc={review}
+          close={() => setReview(null)}
+          refresh={refresh}
+        />
+      )}
+      {settings && (
+        <SettingsDialog close={() => setSettings(false)} refresh={refresh} />
+      )}
+      {selected && (
+        <EvidenceInspector
+          key={selected.id}
+          finding={selected}
+          close={() => select(null)}
+          refresh={refresh}
+          onDirty={setDirty}
+        />
+      )}
+    </div>
   );
 }
