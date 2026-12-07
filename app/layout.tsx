@@ -3,7 +3,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "LedgerGuard — Contract-to-Invoice Auditor",
-  description: "Find billing leakage by checking invoices against contract terms.",
+  description:
+    "Find billing leakage by checking invoices against contract terms.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

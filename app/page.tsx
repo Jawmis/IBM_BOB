@@ -13,6 +13,7 @@ import { IngestionDialog } from "./components/IngestionDialog";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { EvidenceInspector } from "./components/EvidenceInspector";
+import { AnimatedMoney } from "./components/AnimatedMoney";
 
 export default function Workspace() {
   const [currency, setCurrency] = useState("USD");
@@ -294,9 +295,14 @@ export default function Workspace() {
                     </span>
                   </div>
                   <div className="hero-value numeric">
-                    {data
-                      ? money(data.kpis.flaggedExposureCents, currency)
-                      : "—"}
+                    {data ? (
+                      <AnimatedMoney
+                        value={data.kpis.flaggedExposureCents}
+                        currency={currency}
+                      />
+                    ) : (
+                      "—"
+                    )}
                   </div>
                   <p className="muted fine">
                     Conservative estimate ·{" "}
@@ -306,7 +312,14 @@ export default function Workspace() {
                 <div className="recovered-metric">
                   <div className="metric-label">Confirmed recovered</div>
                   <div className="recovered-value numeric text-green">
-                    {data ? money(data.kpis.recoveredCents, currency) : "—"}
+                    {data ? (
+                      <AnimatedMoney
+                        value={data.kpis.recoveredCents}
+                        currency={currency}
+                      />
+                    ) : (
+                      "—"
+                    )}
                   </div>
                   <p className="muted fine">Logged credits and refunds</p>
                 </div>

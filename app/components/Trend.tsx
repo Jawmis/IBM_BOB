@@ -109,6 +109,16 @@ export function Trend({
                   width={Math.max(16, width / data.length)}
                   height={height}
                   fill="transparent"
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`${p.date}: flagged ${money(p.caughtCents, currency)}, recovered ${money(p.recoveredCents, currency)}`}
+                  onFocus={() => setHover(i)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setHover(i);
+                    }
+                  }}
                   onMouseEnter={() => setHover(i)}
                   onClick={() => setHover(i)}
                 />

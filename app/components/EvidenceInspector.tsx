@@ -23,6 +23,9 @@ export function EvidenceInspector({
   const [draft, setDraft] = useState(f.disputeDraft ?? "");
   const [dirty, setDirty] = useState(false);
   const [saveState, setSaveState] = useState("Saved");
+  const [conflicted, setConflicted] = useState(false);
+  const latestDraft = useRef(draft);
+  latestDraft.current = draft;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState("invoice");
@@ -64,7 +67,8 @@ export function EvidenceInspector({
     return () => window.removeEventListener("keydown", key);
   }, []);
   async function save() {
-    if (saving.current || !dirty) return;
+    if (saving.current || !dirty || conflicted) return;
+    const contentBeingSaved = draft;
     saving.current = true;
     setSaveState("Saving…");
     try {
@@ -77,22 +81,25 @@ export function EvidenceInspector({
       );
       version.current = updated.rowVersion;
       await refresh();
-      setDirty(false);
-      setSaveState("Saved");
+      if (latestDraft.current === contentBeingSaved) {
+        setDirty(false);
+        setSaveState("Saved");
+      } else setSaveState("Unsaved changes");
     } catch (e) {
       setError((e as Error).message);
       setSaveState("Not saved — review conflict");
+      setConflicted(true);
     } finally {
       saving.current = false;
     }
   }
   useEffect(() => {
-    if (!dirty) return;
-    const timer = setTimeout(() => {
+    if (!dirty || conflicted) return;
+    const timer = setInterval(() => {
       void save();
     }, 1000);
-    return () => clearTimeout(timer);
-  }, [draft, dirty]);
+    return () => clearInterval(timer);
+  }, [draft, dirty, conflicted]);
   async function action(fn: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -279,6 +286,37 @@ export function EvidenceInspector({
               </button>
             </div>
           )}
+          {conflicted && (
+            <div className="notice amber">
+              <p>
+                Your text is still here. Choose how to resolve the save
+                conflict.
+              </p>
+              <button
+                className="text-button"
+                onClick={() => {
+                  version.current = f.rowVersion;
+                  setConflicted(false);
+                  setError("");
+                }}
+              >
+                Keep my text and retry against latest
+              </button>
+              <button
+                className="text-button"
+                onClick={() => {
+                  setDraft(f.disputeDraft ?? "");
+                  setDirty(false);
+                  version.current = f.rowVersion;
+                  setConflicted(false);
+                  setError("");
+                  setSaveState("Saved");
+                }}
+              >
+                Reload saved draft
+              </button>
+            </div>
+          )}
           {f.evidenceStale && (
             <p className="notice amber">
               Financial evidence changed. Your draft is preserved. Verify its
@@ -303,7 +341,10 @@ export function EvidenceInspector({
             <div>
               <span>Flagged variance</span>
               <strong className="numeric text-coral">
-                {money(f.overchargeCents, f.invoice.currency)}
+                {money(
+                  (f.billedCents ?? 0) - (f.expectedCents ?? 0),
+                  f.invoice.currency,
+                )}
               </strong>
             </div>
           </div>
