@@ -32,7 +32,7 @@ This file provides guidance to agents when working with code in this repository.
 **Audit engine (`lib/audit-engine/`)**
 - All 5 rule functions are pure sync — zero async, zero Prisma, zero LLM
 - `runAudit` returns `AuditFindingInput[]` (no `id`/`createdAt`) — `lib/audit-runner.ts` handles DB persistence
-- `runAndPersistAudit` deletes old findings before re-creating — re-auditing replaces, not appends
+- `runAndPersistAudit` reconciles stable finding fingerprints; never delete findings or reset drafts/status during re-audits. Missing findings are soft-archived with supersededAt.
 - `runAudit` called per-invoice with `allVendorInvoicesInPeriod` for context (volume discount + duplicate checks need siblings)
 - `DUPLICATE_BILLING` cross-invoice check uses sorted line-item signatures (`skuOrRole:qty:unitPrice`), NOT subtotal matching
 

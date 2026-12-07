@@ -6,7 +6,7 @@ const DB_PATH = process.env.DATABASE_PATH ?? path.resolve(process.cwd(), 'prisma
 
 function createPrismaClient() {
   // Prisma 7 adapter-better-sqlite3 takes { url } config, not a Database instance
-  const adapter = new PrismaBetterSqlite3({ url: DB_PATH })
+  const adapter = new PrismaBetterSqlite3({ url: DB_PATH, timeout: 10000 })
   return new PrismaClient({ adapter } as any)
 }
 
