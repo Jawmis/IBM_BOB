@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
-import { readFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, mkdirSync, existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fingerprint, evidenceHash, ruleKey } from '../lib/finding-identity.mjs'
@@ -14,7 +15,8 @@ export async function migrate(databasePath) {
   db.pragma('journal_mode = WAL')
   const exists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='Vendor'").get()
   if (!exists) {
-    db.exec(readFileSync('schema.sql', 'utf8'))
+    const sql = existsSync('schema.sql') ? readFileSync('schema.sql', 'utf8') : execFileSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'diff', '--from-empty', '--to-schema', 'prisma/schema.prisma', '--script', '--config', 'prisma7.config.ts'], { encoding: 'utf8' })
+    db.exec(sql)
   } else if (!db.prepare('PRAGMA table_info(AuditFinding)').all().some(c => c.name === 'fingerprint')) {
     const backup = `${databasePath}.backup-${Date.now()}`
     await db.backup(backup)

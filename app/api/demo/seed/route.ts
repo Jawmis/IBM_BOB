@@ -68,12 +68,29 @@ export const POST = withApi(async (_req, ctx) => {
       // Corrected benchmark text is a new immutable demo contract version.
       for (const c of seed.contracts) {
         const old = await tx.contract.findUnique({ where: { id: c.id } });
-        if (old && old.extractedRulesJson !== c.extractedRulesJson) await tx.contract.upsert({
-          where: { id: `${c.id}-corrected-v2` }, update: {},
-          create: { vendorId: c.vendorId, id: `${c.id}-corrected-v2`, title: `${c.title} — corrected demo terms`, version: 2, effectiveDate: c.effectiveDate, effectiveFrom: c.effectiveDate, effectiveTo: c.expiryDate ?? null, rawText: c.rawText, extractedRulesJson: c.extractedRulesJson, approvedAt: new Date() }
-        });
+        if (old && old.extractedRulesJson !== c.extractedRulesJson)
+          await tx.contract.upsert({
+            where: { id: `${c.id}-corrected-v2` },
+            update: {},
+            create: {
+              vendorId: c.vendorId,
+              id: `${c.id}-corrected-v2`,
+              title: `${c.title} — corrected demo terms`,
+              version: 2,
+              effectiveDate: c.effectiveDate,
+              effectiveFrom: c.effectiveDate,
+              effectiveTo: c.expiryDate ?? null,
+              rawText: c.rawText,
+              extractedRulesJson: c.extractedRulesJson,
+              approvedAt: new Date(),
+            },
+          });
       }
-      for (const v of seed.vendors) await tx.vendor.update({ where: { id: v.id }, data: { auditRevision: { increment: 1 } } });
+      for (const v of seed.vendors)
+        await tx.vendor.update({
+          where: { id: v.id },
+          data: { auditRevision: { increment: 1 } },
+        });
       for (const v of seed.vendors)
         await tx.job.create({
           data: {

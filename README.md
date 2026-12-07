@@ -70,10 +70,8 @@ Use Node 22 for native SQLite compatibility:
 ```bash
 npm install
 npx prisma generate --config prisma7.config.ts
-# For an existing v1 database:
+# Initializes a fresh database, or safely upgrades an existing v1 database:
 npm run db:migrate
-# For a fresh local database only:
-npx prisma db push --config prisma7.config.ts
 npm run dev
 # In another terminal:
 npm run worker
