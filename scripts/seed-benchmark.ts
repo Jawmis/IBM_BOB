@@ -824,6 +824,6 @@ export function writeBenchmarkJson() {
 }
 
 // Run as script: `npm run seed` or `npx tsx scripts/seed-benchmark.ts`
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && /(?:^|[/\\])seed-benchmark\.(?:ts|js)$/.test(process.argv[1])) {
   writeBenchmarkJson()
 }

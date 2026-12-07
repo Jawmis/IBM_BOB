@@ -9,14 +9,15 @@
  * extraction logic, not buried here.
  */
 
-const PROVIDER = process.env.LLM_PROVIDER ?? "mock";
+import { readSettings } from '@/lib/settings';
 
 export function isMockMode() {
+  const settings = readSettings(); const PROVIDER = settings.provider;
   return (
     !["openai", "gemini"].includes(PROVIDER) ||
     !(PROVIDER === "openai"
-      ? process.env.OPENAI_API_KEY
-      : process.env.GEMINI_API_KEY)
+      ? settings.openaiKey
+      : settings.geminiKey)
   );
 }
 
@@ -25,6 +26,7 @@ export async function callLLM(
   mockResponse: string,
   format: "json" | "text" = "json",
 ): Promise<string> {
+  const PROVIDER = readSettings().provider;
   if (isMockMode()) {
     return mockResponse;
   }
@@ -51,7 +53,7 @@ async function callOpenAI(
 ): Promise<string> {
   const { default: OpenAI } = await import("openai");
   const client = new OpenAI({
-    apiKey: process.env.OPENAI_API_KEY,
+    apiKey: readSettings().openaiKey,
     timeout: 30000,
     maxRetries: 1,
   });
@@ -90,7 +92,7 @@ async function callGemini(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-goog-api-key": process.env.GEMINI_API_KEY!,
+        "x-goog-api-key": readSettings().geminiKey!,
       },
       signal: AbortSignal.timeout(30000),
       body: JSON.stringify({
